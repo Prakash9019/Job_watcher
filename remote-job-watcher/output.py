@@ -17,6 +17,63 @@ def now_ist() -> str:
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
+def _save_to_excel(job: dict, settings, discovered_at: str):
+    path = Path(settings.excel_output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    
+    try:
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        print("Note: openpyxl is not installed. Run 'pip install openpyxl' to enable Excel saving.", flush=True)
+        return
+
+    headers = ["Discovered At", "Source", "Job Title", "Company", "Location", "Posted Date", "Match Score", "Job URL"]
+    
+    if path.exists():
+        wb = openpyxl.load_workbook(path)
+        ws = wb.active
+    else:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Jobs"
+        
+        # Write header
+        header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+        header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        ws.append(headers)
+        for col_num in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_num)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    row_idx = ws.max_row + 1
+    url = job.get("url", "")
+    
+    ws.cell(row=row_idx, column=1, value=discovered_at)
+    ws.cell(row=row_idx, column=2, value=job.get("source", ""))
+    ws.cell(row=row_idx, column=3, value=job.get("title", ""))
+    ws.cell(row=row_idx, column=4, value=job.get("company", ""))
+    ws.cell(row=row_idx, column=5, value=job.get("location") or "not stated")
+    ws.cell(row=row_idx, column=6, value=job.get("posted_at") or "unknown")
+    ws.cell(row=row_idx, column=7, value=job.get("match_score", ""))
+    
+    url_cell = ws.cell(row=row_idx, column=8, value=url)
+    if url:
+        url_cell.hyperlink = url
+        url_cell.font = Font(color="0563C1", underline="single")
+
+    # Auto-adjust column widths
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or "")) for cell in col)
+        col_letter = get_column_letter(col[0].column)
+        ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
+        
+    wb.save(path)
+
+
 def format_job(job: dict, duplicate_of: str | None = None, first_seen: str | None = None) -> str:
     posted = job.get("posted_at_display") or "unknown"
     if job.get("date_status") == "unknown":
@@ -72,6 +129,9 @@ def emit_job(job: dict, settings, duplicate_of=None, discovered_at=None):
             row["discovered_at"] = discovered_at
             row["first_seen_at"] = discovered_at
             w.writerow(row)
+
+    if settings.excel_output:
+        _save_to_excel(job, settings, discovered_at)
 
     if settings.notify:
         try:

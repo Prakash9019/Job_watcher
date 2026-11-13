@@ -25,6 +25,10 @@ TITLE_EXCLUDE_KEYWORDS = [
     "senior", "sr.", "sr ", "lead", "principal", "staff", "manager", "director",
     "architect", "intern", "interns", "internship", "trainee", "fresher", "apprentice",
     "campus", " ii", " iii", " iv", "3+", "4+", "5+",
+    # Excluded skills/roles specified by user
+    "asp.net", "salesforce", "angular", "articulate", "e-learning", "elearning",
+    "php", "wordpress", "software test engineer", "qa engineer", "qa test", "test engineer",
+    "ios", "laravel", "sap", "abap",
 ]
 COMPANY_EXCLUDE_KEYWORDS = ["scoutit", "Crossing Hurdles"]
 
@@ -37,6 +41,7 @@ REMOTE_EXCLUDE_KEYWORDS = [
 ]
 # Eligibility terms that earn a positive relevance score.
 ELIGIBILITY_SCORE_KEYWORDS = ["india", "worldwide", "global", "anywhere"]
+EXCEL_OUTPUT = str(BASE_DIR / "output" / "jobs.xlsx")
 
 # Relevance scoring. A job must score at least MIN_MATCH_SCORE to be printed.
 MIN_MATCH_SCORE = 20
@@ -133,6 +138,7 @@ class Settings:
     notify: bool = NOTIFY
     json_output: str = ""
     csv_output: str = ""
+    excel_output: str = EXCEL_OUTPUT
 
     def with_(self, **kw) -> "Settings":
         return replace(self, **kw)

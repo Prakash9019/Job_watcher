@@ -1,72 +1,116 @@
 """
 LinkedIn Job Watcher
 ---------------------
-Polls LinkedIn's public "guest" job search endpoint every N minutes for new
-postings matching your filters, and notifies you (desktop notification +
-console + log file) when a new job appears.
+Polls LinkedIn's public "guest" job search endpoint for postings matching
+your role preferences across Hyderabad, Bengaluru, Chennai, and Kerala.
+Filters for <= 2 years of experience (using Gemini AI or smart regex),
+sorts by most recently posted, and outputs clickable direct apply links.
 
 SETUP:
     pip install requests plyer
 
 USAGE:
-    python linkedin_job_watcher.py
+    1. Continuous Scanner (checks every 5 mins in background with notifications):
+       python linkedin_job_watcher.py
 
-NOTES:
-- Uses LinkedIn's guest job search endpoint (no login required). This is not
-  an official API, so LinkedIn can change or block it without notice.
-- Keep the poll interval reasonable (default 300s = 5 min, jittered) to
-  avoid being rate-limited or IP-blocked.
-- Seen job IDs are stored in seen_jobs.json so you don't get repeat alerts
-  for the same posting across restarts.
-- This script also fetches each candidate job's full posting page to check
-  the stated years-of-experience requirement. That means it makes one extra
-  request per candidate job per poll cycle -- keep an eye on how often you
-  poll, since more requests means more chance of being rate-limited.
-- Anti-blocking measures included: randomized jitter on the poll interval,
-  a small randomized delay between each job-description fetch, a capped
-  number of description fetches per cycle, retry-with-backoff on failures,
-  and a persistent session with browser-like headers.
+    2. One-Time Catchup Scan (scans past 24h, lists all jobs with links, and exits):
+       python linkedin_job_watcher.py --once
+
+OPTIONS:
+    --once         Run a single scan for past 24h/48h jobs and exit (no continuous loop)
+    --reset-seen   Clear seen jobs history to review all postings from scratch
 """
 
+import sys
 import re
 import random
 import requests
 import time
 import json
 import os
+import html as html_lib
 from datetime import datetime
 
-# ---------------- CONFIG ----------------
-# Roles matched to a 1+ year full-stack (MERN/Angular/React Native) background
+# ----------------- CONFIGURATION -----------------
+
+# 1. RUN MODE: Continuous Scanner vs 1-Time Catchup
+# Set to True to do a 1-time scan and stop, or False for continuous background polling
+RUN_ONCE = False
+
+# 2. TARGET LOCATIONS
+# The watcher scans each of these regions on LinkedIn:
+LOCATIONS = [
+    "Hyderabad, Telangana, India",
+    "Bengaluru, Karnataka, India",
+    "Chennai, Tamil Nadu, India",
+    "Kerala, India",
+]
+
+# Number of pages to fetch per location (LinkedIn returns ~10-25 jobs per page)
+PAGES_PER_LOCATION = 2
+
+# Target roles (Full Stack / Frontend / Backend / React / Node / Mobile)
 KEYWORDS = (
     '"Full Stack Developer" OR "Software Development Engineer" OR '
     '"Software Engineer" OR "Frontend Developer" OR "Backend Developer" OR '
     '"React Developer" OR "React Native Developer" OR "Node.js Developer" OR '
     '"MERN Stack Developer" OR "JavaScript Developer" OR "Angular Developer"'
 )
-LOCATION = "India"
-EXPERIENCE_LEVEL = "2,3"     # 2=Entry level, 3=Associate (fits ~1 yr experience, excludes fresher-only/internship roles)
-TIME_POSTED_RANGE = "1200"   # seconds -> only jobs posted in the last 20 minutes (fresh postings only)
-POLL_INTERVAL_SECONDS = 300  # 5 minutes base interval -- with a 20-min freshness window this gives
-                              # plenty of overlap so a slightly delayed cycle still won't miss a posting
-POLL_JITTER_SECONDS = 30     # +/- random jitter added to the poll interval so requests don't look
-                              # perfectly periodic (reduces bot-pattern detection)
-MAX_DESC_FETCHES_PER_CYCLE = 8   # cap on job-description page fetches per cycle, to avoid request bursts
-DESC_FETCH_DELAY_RANGE = (2, 5)  # seconds -- random delay between each description fetch
-MAX_RETRIES = 3              # retry attempts for a failed request before giving up for this cycle
-RETRY_BACKOFF_BASE = 5        # seconds -- backoff doubles each retry (5s, 10s, 20s...)
-MAX_EXPERIENCE_YEARS = 2     # skip jobs whose description asks for more than this
-TITLE_EXCLUDE_KEYWORDS = [   # skip jobs whose title contains any of these (case-insensitive)
+
+EXPERIENCE_LEVEL = "2,3"     # 2=Entry level, 3=Associate (excludes fresher-only/internship roles)
+
+# 3. FRESHNESS & SORTING (Sorted by Most Recent)
+# -------------------------------------------------------------
+# Change this value depending on your needs:
+#   "1200"   -> Past 20 minutes (recommended for continuous background polling every 5 mins)
+#   "86400"  -> Past 24 hours (1 day)   <-- CURRENT SETTING (catches all posts in the last 24h)
+#   "172800" -> Past 48 hours (2 days)  <-- USE THIS IF YOU MISSED THE PAST 2 DAYS
+#   "604800" -> Past 1 week (7 days)
+TIME_POSTED_RANGE = "86400"
+
+# Sort parameter: "DD" = Date Descending (Newest / Most recent posts first)
+#                 "R"  = Most relevant
+SORT_BY = "DD"
+
+# 4. EXPERIENCE FILTERING (Strictly <= 2 Years)
+# -------------------------------------------------------------
+MAX_EXPERIENCE_YEARS = 2     # Reject jobs requiring > 2 years of experience
+
+# 5. GEMINI AI INTEGRATION (For analyzing Job Descriptions)
+# -------------------------------------------------------------
+# Paste your Gemini API key here, or set GEMINI_API_KEY in your environment / .env file.
+# If empty, the script automatically falls back to advanced Regex parsing.
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = "gemini-1.5-flash"  # Fast, accurate, free-tier friendly
+
+# Skip jobs whose title indicates senior or experienced levels
+TITLE_EXCLUDE_KEYWORDS = [
     "senior", "sr.", "sr ", "lead", "principal", "manager", "architect",
-    "staff", " ii", " iii", " iv", "3+", "4+", "5+", 
+    "staff", " ii", " iii", " iv", " 2", " 3", "3+", "4+", "5+", "6+", "7+",
+    "sde 2", "sde ii", "sde-2", "sde-ii", "sde 3", "sde iii",
+    "software engineer 2", "software engineer ii",
+    "tech lead", "team lead", "director",
     "intern", "internship", "trainee", "fresher", "apprentice", "campus"
 ]
-COMPANY_EXCLUDE_KEYWORDS = [  # skip jobs posted by these companies (case-insensitive, partial match)
+
+# Skip companies (case-insensitive partial match)
+COMPANY_EXCLUDE_KEYWORDS = [
     "scoutit", "Crossing Hurdles"
 ]
+
+# Polling & Rate limiting settings
+POLL_INTERVAL_SECONDS = 300  # 5 minutes base interval between continuous cycles
+POLL_JITTER_SECONDS = 30     # +/- random jitter added to poll interval
+MAX_DESC_FETCHES_PER_CYCLE = 35  # Max job descriptions to fetch and inspect per cycle
+DESC_FETCH_DELAY_RANGE = (1.5, 3.5)  # Seconds delay between description fetches
+MAX_RETRIES = 3              # Retry attempts for failed network requests
+RETRY_BACKOFF_BASE = 4       # Backoff base in seconds
+
 SEEN_JOBS_FILE = "seen_jobs.json"
 LOG_FILE = "new_jobs_log.txt"
-# -----------------------------------------
+SUMMARY_MD_FILE = "fresh_jobs.md"
+
+# -------------------------------------------------
 
 BASE_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 
@@ -80,27 +124,55 @@ HEADERS = {
     "Referer": "https://www.linkedin.com/jobs/search/",
 }
 
-# Reuse a single session (connection pooling looks more like a real browser
-# than a fresh connection per request, and is a bit lighter on LinkedIn's end)
 SESSION = requests.Session()
 SESSION.headers.update(HEADERS)
 
 
+def load_env_file():
+    """Lightweight .env loader that checks local and parent directories."""
+    candidates = [
+        os.path.join(os.path.dirname(__file__), ".env"),
+        os.path.join(os.path.dirname(__file__), "..", ".env"),
+    ]
+    for env_path in candidates:
+        if os.path.isfile(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k = k.strip()
+                            v = v.strip().strip('"').strip("'")
+                            if k not in os.environ:
+                                os.environ[k] = v
+            except Exception:
+                pass
+
+
+# Load environment variables on startup
+load_env_file()
+if not GEMINI_API_KEY:
+    GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
+
+
 def load_seen_jobs():
     if os.path.exists(SEEN_JOBS_FILE):
-        with open(SEEN_JOBS_FILE, "r") as f:
-            return set(json.load(f))
+        try:
+            with open(SEEN_JOBS_FILE, "r", encoding="utf-8") as f:
+                return set(json.load(f))
+        except Exception:
+            return set()
     return set()
 
 
 def save_seen_jobs(seen):
-    with open(SEEN_JOBS_FILE, "w") as f:
+    with open(SEEN_JOBS_FILE, "w", encoding="utf-8") as f:
         json.dump(list(seen), f)
 
 
 def request_with_retry(url, params=None):
-    """GET a URL with exponential backoff retries. Returns response text,
-    or raises the last exception if all retries are exhausted."""
+    """GET a URL with exponential backoff retries."""
     last_exc = None
     for attempt in range(MAX_RETRIES):
         try:
@@ -118,35 +190,89 @@ def request_with_retry(url, params=None):
     raise last_exc
 
 
-def fetch_jobs(start=0):
+def fetch_jobs_page(location, start=0):
     params = {
         "keywords": KEYWORDS,
-        "location": LOCATION,
+        "location": location,
         "f_E": EXPERIENCE_LEVEL,
         "f_TPR": f"r{TIME_POSTED_RANGE}",
+        "sortBy": SORT_BY,
         "start": start,
     }
-    return request_with_retry(BASE_URL, params=params)  # HTML fragment with <li> job cards
+    return request_with_retry(BASE_URL, params=params)
 
 
 def parse_jobs(html):
-    """Very lightweight parsing without extra dependencies (regex-based)."""
+    """Extract job listings, locations, posted time, and direct links from HTML fragment."""
     jobs = []
-    ids = re.findall(r'data-entity-urn="urn:li:jobPosting:(\d+)"', html)
-    titles = re.findall(r'class="base-search-card__title">\s*(.*?)\s*</h3>', html, re.S)
-    companies = re.findall(
-        r'class="base-search-card__subtitle">\s*<a[^>]*>\s*(.*?)\s*</a>', html, re.S
-    )
-    links = re.findall(r'href="(https://www\.linkedin\.com/jobs/view/[^?"]+)', html)
+    cards = re.split(r'<li[^>]*>', html)
 
-    for i, job_id in enumerate(ids):
+    for card in cards:
+        id_m = re.search(r'data-entity-urn="urn:li:jobPosting:(\d+)"', card)
+        if not id_m:
+            continue
+        job_id = id_m.group(1)
+
+        title_m = re.search(r'class="base-search-card__title">\s*(.*?)\s*</h3>', card, re.S)
+        title = html_lib.unescape(title_m.group(1).strip()) if title_m else "Unknown Title"
+
+        comp_m = re.search(r'class="base-search-card__subtitle"[^>]*>\s*(?:<a[^>]*>)?\s*(.*?)\s*(?:</a>)?\s*</h4>', card, re.S)
+        company = html_lib.unescape(comp_m.group(1).strip()) if comp_m else "Unknown Company"
+        company = re.sub(r'<[^>]+>', '', company).strip()
+
+        loc_m = re.search(r'class="job-search-card__location"[^>]*>\s*(.*?)\s*</span>', card, re.S)
+        loc = html_lib.unescape(loc_m.group(1).strip()) if loc_m else ""
+
+        date_m = re.search(r'<time[^>]*datetime="([^"]+)"[^>]*>(.*?)</time>', card, re.S)
+        posted_date = date_m.group(1).strip() if date_m else ""
+        posted_text = date_m.group(2).strip() if date_m else ""
+
+        link_m = re.search(r'href="(https://[a-z0-9\.]*linkedin\.com/jobs/view/[^?"]+)', card)
+        url_job = link_m.group(1) if link_m else f"https://www.linkedin.com/jobs/view/{job_id}"
+
         jobs.append({
             "id": job_id,
-            "title": titles[i].strip() if i < len(titles) else "Unknown title",
-            "company": companies[i].strip() if i < len(companies) else "Unknown company",
-            "url": links[i] if i < len(links) else f"https://www.linkedin.com/jobs/view/{job_id}",
+            "title": title,
+            "company": company,
+            "location": loc,
+            "posted_date": posted_date,
+            "posted_text": posted_text,
+            "url": url_job,
         })
     return jobs
+
+
+def fetch_all_recent_jobs(pages_per_location=PAGES_PER_LOCATION):
+    """Fetches recent jobs across all configured target locations."""
+    all_jobs = []
+    seen_ids = set()
+
+    for loc in LOCATIONS:
+        short_loc = loc.split(",")[0]
+        for page in range(pages_per_location):
+            start = page * 10
+            try:
+                html = fetch_jobs_page(location=loc, start=start)
+                page_jobs = parse_jobs(html)
+                if not page_jobs:
+                    break
+
+                new_in_page = 0
+                for j in page_jobs:
+                    if j["id"] not in seen_ids:
+                        seen_ids.add(j["id"])
+                        all_jobs.append(j)
+                        new_in_page += 1
+
+                if new_in_page == 0:
+                    break
+
+                time.sleep(random.uniform(1.0, 1.8))
+            except Exception as e:
+                print(f"  Warning: {short_loc} page {page + 1} fetch failed: {e}")
+                break
+
+    return all_jobs
 
 
 def title_looks_senior(title):
@@ -166,33 +292,153 @@ def fetch_job_description(url):
         return ""
 
 
-def description_requires_more_experience(html, max_years=MAX_EXPERIENCE_YEARS):
-    text = re.sub(r"<[^>]+>", " ", html)
-    text = text.lower()
+def extract_description_text(html):
+    """Extracts readable text from the LinkedIn job view markup."""
+    match = re.search(r'class="show-more-less-html__markup[^>]*>(.*?)</div>', html, re.S)
+    raw = match.group(1) if match else html
+    text = re.sub(r"<[^>]+>", " ", raw)
+    text = html_lib.unescape(text)
+    return " ".join(text.split())
+
+
+def check_experience_with_gemini(api_key, title, company, desc_text, max_years=MAX_EXPERIENCE_YEARS):
+    """Calls Gemini REST API to extract experience requirement and assess suitability."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
+    headers = {"Content-Type": "application/json"}
+    prompt = (
+        f"You are an expert recruiter evaluating if a job posting is suitable for a candidate who has "
+        f"AT MOST {max_years} years of professional software engineering experience.\n"
+        f"Job Title: {title}\n"
+        f"Company: {company}\n"
+        f"Job Description:\n"
+        f"{desc_text[:3500]}\n\n"
+        f"Requirements:\n"
+        f"1. Determine the minimum required years of experience mentioned.\n"
+        f"2. Suitable ONLY if required experience is <= {max_years} years (including freshers, entry-level, 0-2 yrs, 1-2 yrs, or not specified).\n"
+        f"3. Mark suitable as FALSE if it asks for {max_years + 1}+ years, {max_years + 1}-5 years, senior/lead level experience.\n\n"
+        f"Respond ONLY with a JSON object in this exact schema:\n"
+        f"{{\n"
+        f'  "min_years": <number or null>,\n'
+        f'  "suitable": <true or false>,\n'
+        f'  "reason": "<short explanation, max 15 words>"\n'
+        f"}}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "response_mime_type": "application/json",
+        }
+    }
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=12)
+        if resp.status_code == 200:
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if candidates:
+                raw_text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                result = json.loads(raw_text)
+                return result.get("suitable", True), result.get("reason", "Analyzed by Gemini")
+        else:
+            print(f"  [Gemini API Warning: HTTP {resp.status_code}, falling back to regex]")
+    except Exception as e:
+        print(f"  [Gemini API Error: {e}, falling back to regex]")
+
+    return None, None
+
+
+def description_requires_more_experience_regex(desc_text, max_years=MAX_EXPERIENCE_YEARS):
+    """Regex fallback to identify experience numbers > max_years."""
+    text_clean = desc_text.lower()
 
     patterns = [
-        r"(\d+)\s*\+\s*years",
-        r"(\d+)\s*-\s*\d+\s*years",
-        r"(\d+)\s*to\s*\d+\s*years",
-        r"minimum\s*of\s*(\d+)\s*years",
-        r"at least\s*(\d+)\s*years",
+        # 3+ years / 3+ yrs / 3 + years of experience
+        r"(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)(?:\s+of)?\s+(?:relevant\s+|work\s+|professional\s+)?(?:experience|exp)?",
+        # 3 - 5 years / 3 to 5 yrs
+        r"(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)",
+        # minimum of 3 years / minimum 3 yrs / min 3 years
+        r"(?:minimum|min|at least)\s*(?:of)?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)",
+        # experience: 3+ years / experience of 3 years
+        r"(?:experience|exp)\s*(?::|of|-)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)",
     ]
 
     min_found = None
+    matched_phrase = ""
     for pat in patterns:
-        for match in re.finditer(pat, text):
-            years = int(match.group(1))
-            if min_found is None or years < min_found:
-                min_found = years
+        for match in re.finditer(pat, text_clean):
+            try:
+                years = float(match.group(1))
+                if min_found is None or years < min_found:
+                    min_found = years
+                    matched_phrase = match.group(0)
+            except ValueError:
+                pass
 
     if min_found is not None and min_found > max_years:
-        return True
-    return False
+        return True, f"Found min {min_found} yrs in '{matched_phrase}'"
+    return False, f"Min {min_found or '<=2'} yrs"
+
+
+def check_experience_suitability(job, desc_html):
+    """Evaluates whether the job requires > MAX_EXPERIENCE_YEARS.
+    Returns: (is_too_high: bool, reason: str)
+    """
+    desc_text = extract_description_text(desc_html)
+    if not desc_text:
+        return False, "Description empty"
+
+    # 1. Use Gemini AI if key is configured
+    if GEMINI_API_KEY:
+        suitable, reason = check_experience_with_gemini(
+            GEMINI_API_KEY, job["title"], job["company"], desc_text, MAX_EXPERIENCE_YEARS
+        )
+        if suitable is not None:
+            # If suitable is True, the job is <= 2 yrs (NOT too high)
+            # If suitable is False, the job is > 2 yrs (IS too high)
+            return (not suitable), f"[Gemini] {reason}"
+
+    # 2. Fallback to regex
+    too_high, regex_reason = description_requires_more_experience_regex(
+        desc_text, MAX_EXPERIENCE_YEARS
+    )
+    return too_high, f"[Regex] {regex_reason}"
+
+
+def get_location_badge(loc_str):
+    """Returns a badge identifier based on the location."""
+    l = loc_str.lower()
+    if any(k in l for k in ["hyderabad", "secunderabad", "telangana"]):
+        return "⭐ [HYD]"
+    if any(k in l for k in ["bengaluru", "bangalore", "karnataka"]):
+        return "⭐ [BLR]"
+    if any(k in l for k in ["chennai", "tamil nadu"]):
+        return "⭐ [CHN]"
+    if any(k in l for k in ["kerala", "kochi", "cochin", "trivandrum", "thiruvananthapuram", "calicut", "kozhikode"]):
+        return "⭐ [KER]"
+    return "[JOB]"
+
+
+def get_location_sort_score(loc_str):
+    """Sort priority: Hyderabad first, then Bengaluru, Chennai, Kerala, then others."""
+    l = loc_str.lower()
+    if any(k in l for k in ["hyderabad", "secunderabad", "telangana"]):
+        return 0
+    if any(k in l for k in ["bengaluru", "bangalore", "karnataka"]):
+        return 1
+    if any(k in l for k in ["chennai", "tamil nadu"]):
+        return 2
+    if any(k in l for k in ["kerala", "kochi", "cochin", "trivandrum", "thiruvananthapuram", "calicut", "kozhikode"]):
+        return 3
+    return 4
 
 
 def notify(job):
-    message = f"{job['title']} — {job['company']}"
-    print(f"\n🔔 NEW JOB: {message}\n{job['url']}\n")
+    loc_display = f"[{job['location']}]" if job.get("location") else ""
+    time_display = f"• {job['posted_text']}" if job.get("posted_text") else ""
+    badge = get_location_badge(job.get("location", ""))
+    message = f"{badge} {job['title']} — {job['company']} {loc_display} {time_display}"
+
+    print(f"\n🔔 NEW MATCH: {message}\n👉 Apply: {job['url']}\n")
 
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(f"[{datetime.now().isoformat()}] {message}\n{job['url']}\n\n")
@@ -200,8 +446,8 @@ def notify(job):
     try:
         from plyer import notification
         notification.notify(
-            title="New LinkedIn Job Posted",
-            message=message,
+            title=f"New Job ({badge})",
+            message=f"{job['title']} at {job['company']}",
             timeout=10,
         )
     except Exception:
@@ -210,27 +456,65 @@ def notify(job):
     play_alert_sound()
 
 
+def export_summary_markdown(jobs):
+    """Exports all matching jobs to fresh_jobs.md with clickable apply links."""
+    lines = [
+        "# Fresh LinkedIn Jobs (Hyd, Blr, Chn, Kerala <= 2 Yrs Exp)",
+        f"*Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}*\n",
+        f"**Freshness**: Past {int(TIME_POSTED_RANGE)//3600} hours | **Sorted by**: Most Recent First\n",
+        "| # | Region | Job Title | Company | Location | Posted | Direct Apply Link |",
+        "|---|--------|-----------|---------|----------|--------|-------------------|",
+    ]
+    for i, j in enumerate(jobs, 1):
+        badge = get_location_badge(j.get("location", ""))
+        posted = j.get("posted_text") or j.get("posted_date") or "Recently"
+        lines.append(
+            f"| {i} | {badge} | **{j['title']}** | {j['company']} | {j['location']} | {posted} | [Apply on LinkedIn]({j['url']}) |"
+        )
+
+    with open(SUMMARY_MD_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"\n📄 Saved {len(jobs)} jobs with direct apply links to: {SUMMARY_MD_FILE}")
+
+
 def play_alert_sound():
     try:
         import winsound
         winsound.Beep(1000, 200)
         winsound.Beep(1400, 200)
-    except ImportError:
+    except Exception:
         print("\a", end="", flush=True)
 
 
 def main():
+    run_once = RUN_ONCE or ("--once" in sys.argv)
+
+    if "--reset-seen" in sys.argv or "--fresh" in sys.argv:
+        if os.path.exists(SEEN_JOBS_FILE):
+            os.remove(SEEN_JOBS_FILE)
+            print(f"Reset {SEEN_JOBS_FILE}. Fresh scan will review all postings.")
+
     seen = load_seen_jobs()
-    print(f"Starting LinkedIn job watcher. Polling every {POLL_INTERVAL_SECONDS}s.")
-    print(f"Keywords: {KEYWORDS} | Location: {LOCATION}")
-    print("Press Ctrl+C to stop.\n")
+    print("=" * 72)
+    print(f"🚀 LinkedIn Job Watcher Started {'[1-TIME CATCHUP SCAN]' if run_once else '[CONTINUOUS WATCHER]'}")
+    print("📍 Target Regions: Hyderabad | Bengaluru | Chennai | Kerala")
+    print(f"⏱️ Freshness Window: {TIME_POSTED_RANGE}s (~{int(TIME_POSTED_RANGE)//3600} hours) | Sorted by: Newest First")
+    print(f"🎯 Max Experience: <= {MAX_EXPERIENCE_YEARS} years")
+    if GEMINI_API_KEY:
+        print(f"🤖 Gemini AI Filtering: ENABLED ({GEMINI_MODEL})")
+    else:
+        print("🤖 Gemini AI Filtering: Disabled (No key set - using Regex fallback)")
+    if not run_once:
+        print(f"🔄 Polling interval: every {POLL_INTERVAL_SECONDS}s")
+    print("=" * 72 + "\n")
+
     play_alert_sound()
+
+    all_matched_jobs = []
 
     while True:
         try:
-            html = fetch_jobs()
-            jobs = parse_jobs(html)
-
+            jobs = fetch_all_recent_jobs(pages_per_location=PAGES_PER_LOCATION)
             new_jobs = [j for j in jobs if j["id"] not in seen]
 
             candidate_jobs = []
@@ -243,35 +527,52 @@ def main():
                     continue
                 candidate_jobs.append(job)
 
+            # Sort candidate jobs: Hyderabad first, then Bengaluru, Chennai, Kerala
+            candidate_jobs.sort(
+                key=lambda j: get_location_sort_score(j.get("location", ""))
+            )
+
             qualifying_jobs = []
+
             for job in candidate_jobs[:MAX_DESC_FETCHES_PER_CYCLE]:
                 desc_html = fetch_job_description(job["url"])
-                if desc_html and description_requires_more_experience(desc_html):
-                    seen.add(job["id"])
-                    continue
+                if desc_html:
+                    too_high, reason = check_experience_suitability(job, desc_html)
+                    if too_high:
+                        seen.add(job["id"])
+                        print(f"  ❌ Filtered out: {job['title']} at {job['company']} -> {reason}")
+                        time.sleep(random.uniform(*DESC_FETCH_DELAY_RANGE))
+                        continue
+
                 qualifying_jobs.append(job)
                 time.sleep(random.uniform(*DESC_FETCH_DELAY_RANGE))
-
-            leftover_candidates = candidate_jobs[MAX_DESC_FETCHES_PER_CYCLE:]
 
             if qualifying_jobs:
                 for job in qualifying_jobs:
                     notify(job)
                     seen.add(job["id"])
+                    all_matched_jobs.append(job)
                 save_seen_jobs(seen)
+                export_summary_markdown(all_matched_jobs)
             elif new_jobs:
                 save_seen_jobs(seen)
                 print(
                     f"[{datetime.now().strftime('%H:%M:%S')}] "
-                    f"{len(new_jobs)} new posting(s) found, but filtered out (experience too high)."
+                    f"{len(new_jobs)} recent posting(s) found, but filtered out (experience > {MAX_EXPERIENCE_YEARS} yrs or excluded)."
                 )
             else:
-                print(f"[{datetime.now().strftime('%H:%M:%S')}] No new jobs.")
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] No new jobs found in the specified window.")
 
         except requests.exceptions.RequestException as e:
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] Request failed: {e}")
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] Request error: {e}")
         except Exception as e:
             print(f"[{datetime.now().strftime('%H:%M:%S')}] Unexpected error: {e}")
+
+        if run_once:
+            print("\n✅ 1-Time Catchup Scan completed.")
+            print(f"👉 Direct apply links have been exported to: {SUMMARY_MD_FILE}")
+            print(f"👉 Application history logged in: {LOG_FILE}")
+            break
 
         sleep_for = POLL_INTERVAL_SECONDS + random.uniform(-POLL_JITTER_SECONDS, POLL_JITTER_SECONDS)
         time.sleep(max(30, sleep_for))
