@@ -82,7 +82,7 @@ def process_job_dict(job_dict: dict, dedup: JobDeduplicator):
 
     # Trigger event only for NEW + relevant jobs that haven't been notified
     if is_new and not dedup.is_notified(job_dict):
-        if match_res["match_status"] != "EXPERIENCE_TOO_HIGH" and match_res["match_score"] >= 30:
+        if match_res["match_status"] == "MATCH" and match_res["match_score"] >= 30:
             job_dict["match_result"] = match_res
             try:
                 handle_new_job(job_dict)

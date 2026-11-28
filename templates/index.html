@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Watcher — Live Discovery Dashboard</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Top Navigation Bar -->
+        <header class="navbar">
+            <div class="nav-brand">
+                <div class="brand-logo">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <circle cx="12" cy="12" r="4"></circle>
+                        <line x1="4.93" y1="4.93" x2="9.17" y2="9.17"></line>
+                        <line x1="14.83" y1="14.83" x2="19.07" y2="19.07"></line>
+                        <line x1="14.83" y1="9.17" x2="19.07" y2="4.93"></line>
+                        <line x1="14.83" y1="9.17" x2="12" y2="12"></line>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="brand-title">Job Watcher</h1>
+                    <p class="brand-subtitle">Automated Link Discovery & Matching</p>
+                </div>
+            </div>
+
+            <div class="nav-actions">
+                <div class="sync-info">
+                    <span class="sync-indicator idle" id="syncIndicator"></span>
+                    <div class="sync-meta">
+                        <div class="sync-status-row">
+                            <span class="sync-status-text" id="syncStatusText">Idle</span>
+                            <span class="next-sync-chip" id="nextSyncTime">Next auto-sync: in 5m</span>
+                        </div>
+                        <span class="last-sync-time" id="lastSyncTime">Last sync: Never</span>
+                    </div>
+                </div>
+
+                <button class="btn btn-primary" id="syncBtn">
+                    <svg class="icon-refresh" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <polyline points="23 4 23 10 17 10"></polyline>
+                        <polyline points="1 20 1 14 7 14"></polyline>
+                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                    </svg>
+                    <span id="syncBtnLabel">Sync Now</span>
+                </button>
+
+                <button class="btn btn-outline" id="toggleLogsBtn" title="Toggle Live Execution Logs">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="4 17 10 11 4 5"></polyline>
+                        <line x1="12" y1="19" x2="20" y2="19"></line>
+                    </svg>
+                    <span>Logs</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Collapsible Sync Details Drawer -->
+        <section class="sync-drawer hidden" id="syncDrawer">
+            <div class="drawer-header">
+                <div class="drawer-title-group">
+                    <h2 class="drawer-title">Platform Status & Execution Logs</h2>
+                    <span class="badge" id="syncCycleBadge">Auto-Sync: Every 5 Mins (24h Window)</span>
+                </div>
+                <button class="btn-icon" id="closeDrawerBtn" aria-label="Close Logs">&times;</button>
+            </div>
+
+            <div class="drawer-body">
+                <!-- Platform Status Grid -->
+                <div class="platform-grid" id="platformGrid">
+                    <!-- Populated dynamically via JS -->
+                </div>
+
+                <!-- Live Log Terminal -->
+                <div class="terminal-container">
+                    <div class="terminal-header">
+                        <span class="terminal-title">Execution Output</span>
+                        <button class="btn-link" id="clearLogsBtn">Clear Display</button>
+                    </div>
+                    <pre class="terminal-output" id="terminalOutput">Waiting for sync command...</pre>
+                </div>
+            </div>
+        </section>
+
+        <!-- Key Metrics Cards -->
+        <section class="stats-row">
+            <div class="stat-card">
+                <div class="stat-label">All Jobs (Historical)</div>
+                <div class="stat-value" id="statTotalAll">-</div>
+                <div class="stat-desc">Clean 0-2 yrs archive</div>
+            </div>
+            <div class="stat-card highlight">
+                <div class="stat-label">Last 24 Hours</div>
+                <div class="stat-value" id="statTotal24h">-</div>
+                <div class="stat-desc">Daily rolling window</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Last 3–4 Hours</div>
+                <div class="stat-value" id="statTotal4h">-</div>
+                <div class="stat-desc">Fresh postings</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Last 1–2 Hours</div>
+                <div class="stat-value" id="statTotal2h">-</div>
+                <div class="stat-desc">Ultra-fresh uploads</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Background Scheduler</div>
+                <div class="stat-value location" id="statScheduler">Active (5m)</div>
+                <div class="stat-desc">APScheduler auto-sync enabled</div>
+            </div>
+        </section>
+
+        <!-- View Controls & Tabs -->
+        <main class="dashboard-content">
+            <div class="view-header">
+                <!-- Tabs -->
+                <div class="tabs">
+                    <button class="tab-btn active" data-tab="all" id="tabAll">
+                        All Jobs
+                        <span class="tab-count" id="tabCountAll">0</span>
+                    </button>
+                    <button class="tab-btn" data-tab="24h" id="tab24h">
+                        Last 24 Hours
+                        <span class="tab-count highlight" id="tabCount24h">0</span>
+                    </button>
+                    <button class="tab-btn" data-tab="4h" id="tab4h">
+                        <span class="tab-live-dot"></span>
+                        Last 3–4 Hours
+                        <span class="tab-count" id="tabCount4h">0</span>
+                    </button>
+                    <button class="tab-btn" data-tab="2h" id="tab2h">
+                        <span class="tab-live-dot" style="background: #10b981;"></span>
+                        Last 1–2 Hours
+                        <span class="tab-count" id="tabCount2h">0</span>
+                    </button>
+                </div>
+
+                <!-- Search and Filters Bar -->
+                <div class="filter-bar">
+                    <div class="search-box">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                        <input type="text" id="searchInput" placeholder="Search by job title, company, or URL...">
+                        <button class="clear-search-btn hidden" id="clearSearchBtn">&times;</button>
+                    </div>
+
+                    <div class="select-group">
+                        <select id="platformFilter" class="select-dropdown">
+                            <option value="">All Platforms</option>
+                        </select>
+                    </div>
+
+                    <div class="select-group">
+                        <select id="sortBy" class="select-dropdown">
+                            <option value="date-desc">Posted: Newest First</option>
+                            <option value="date-asc">Posted: Oldest First</option>
+                            <option value="score-desc">Match Score: Highest</option>
+                            <option value="platform-asc">Platform: A to Z</option>
+                            <option value="company-asc">Company: A to Z</option>
+                        </select>
+                    </div>
+
+                    <div class="select-group" style="display:flex; align-items:center; background:#1e293b; padding:6px 12px; border-radius:6px; border:1px solid #334155;">
+                        <label style="display:flex; align-items:center; gap:6px; font-size:13px; font-weight:500; color:#94a3b8; cursor:pointer;">
+                            <input type="checkbox" id="under100AppsFilter" style="accent-color: #3b82f6; width:15px; height:15px; cursor:pointer;">
+                            <span>&lt; 100 Apps</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Summary Counter -->
+            <div class="results-bar">
+                <span id="resultsCounter">Loading job records...</span>
+                <span class="results-hint" id="resultsHint"></span>
+            </div>
+
+            <!-- Job Table Container -->
+            <div class="table-container">
+                <table class="jobs-table">
+                    <thead>
+                        <tr>
+                            <th class="col-source">Platform</th>
+                            <th class="col-title">Job Title</th>
+                            <th class="col-company">Company</th>
+                            <th class="col-location">Location</th>
+                            <th class="col-posted">Posted</th>
+                            <th class="col-score">Score</th>
+                            <th class="col-apps">Apps</th>
+                            <th class="col-action">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="jobsTableBody">
+                        <tr>
+                            <td colspan="8" class="loading-state">
+                                <div class="spinner"></div>
+                                <span>Loading jobs...</span>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Pagination / Load More Footer -->
+            <div class="pagination-footer" id="paginationFooter">
+                <button class="btn btn-outline" id="loadMoreBtn">Load More</button>
+            </div>
+        </main>
+    </div>
+
+    <!-- Notification Toast -->
+    <div class="toast hidden" id="toast">
+        <span class="toast-message" id="toastMessage"></span>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -54,6 +54,8 @@ def test_parse_datetime_formats():
     assert parse_datetime("2026-10-03") [1] is True
     assert parse_datetime("garbage") == (None, False)
     assert parse_datetime(float("nan")) == (None, False)
+    assert parse_datetime("2 days")[0] is not None
+    assert parse_datetime("about 1 month")[0] is not None
 
 
 # ---------- filters ----------
@@ -188,7 +190,8 @@ def cli(settings, argv, fetchers):
 
 def test_cli_once_and_reset(settings, capsys):
     calls = []
-    fetchers = {"linkedin": lambda s, c: calls.append("li") or [job("React Dev", "LinkedIn", posted=ago(minutes=2), external_id=9)],
+    recent_posted = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    fetchers = {"linkedin": lambda s, c: calls.append("li") or [job("React Dev", "LinkedIn", posted=recent_posted, external_id=9)],
                 "remoteok": lambda s, c: calls.append("ro") or []}
     assert cli(settings, ["--once", "--sources", "linkedin"], fetchers) == 0
     assert calls == ["li"]  # only the selected source was queried

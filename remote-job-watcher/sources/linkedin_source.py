@@ -1,7 +1,7 @@
 """LinkedIn public guest job search (no login). Behaviour preserved from linkedin_job_watcher.py:
 same query/location/experience filters, server-side freshness (f_TPR), title/company exclusion,
 years-of-experience check on the full posting, capped + delayed description fetches,
-retry with backoff. Jobs rejected by the experience check are recorded as seen."""
+retry with backoff. Jobs rejected by the experience/skills/internship check are recorded as seen."""
 from __future__ import annotations
 
 import random
@@ -10,7 +10,7 @@ import time
 
 import filters
 import http_client
-from models import make_job
+from models import make_job, parse_applicants
 
 NAME = "LinkedIn"
 BASE_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
@@ -33,6 +33,7 @@ def parse_jobs(html: str) -> list[dict]:
         if not m:
             continue
         job_id = m.group(1)
+        app_cnt, app_disp = parse_applicants(chunk)
         job = make_job(
             NAME,
             title=_first(r'class="base-search-card__title">\s*(.*?)\s*</h3>', chunk),
@@ -41,6 +42,8 @@ def parse_jobs(html: str) -> list[dict]:
             location=_first(r'class="job-search-card__location">\s*(.*?)\s*</span>', chunk),
             posted=_first(r'<time[^>]*datetime="([^"]+)"', chunk) or None,
             external_id=job_id,
+            applicants=app_cnt,
+            applicants_display=app_disp,
         )
         if job:
             jobs.append(job)
@@ -49,9 +52,17 @@ def parse_jobs(html: str) -> list[dict]:
 
 def description_requires_more_experience(html: str, max_years: int) -> bool:
     text = re.sub(r"<[^>]+>", " ", html).lower()
-    patterns = [r"(\d+)\s*\+\s*years", r"(\d+)\s*-\s*\d+\s*years", r"(\d+)\s*to\s*\d+\s*years",
-                r"minimum\s*of\s*(\d+)\s*years", r"at least\s*(\d+)\s*years"]
-    found = [int(m.group(1)) for p in patterns for m in re.finditer(p, text)]
+    patterns = [r"(\d+(?:\.\d+)?)\s*\+\s*years", r"(\d+(?:\.\d+)?)\s*-\s*\d+(?:\.\d+)?\s*years",
+                r"(\d+(?:\.\d+)?)\s*to\s*\d+(?:\.\d+)?\s*years",
+                r"minimum\s*of\s*(\d+(?:\.\d+)?)\s*years", r"at least\s*(\d+(?:\.\d+)?)\s*years",
+                r"(\d+(?:\.\d+)?)\s*years?\s*of\s*experience"]
+    found = []
+    for p in patterns:
+        for m in re.finditer(p, text):
+            try:
+                found.append(float(m.group(1)))
+            except ValueError:
+                pass
     return bool(found) and min(found) > max_years
 
 
@@ -71,13 +82,16 @@ def fetch(settings, ctx) -> list[dict]:
         if page < settings.linkedin_max_pages - 1:
             time.sleep(random.uniform(1, 2))
 
-    # Description (experience) check only for unseen jobs that passed the cheap filters.
+    # Description (experience, applicants, intern, skills) check for unseen jobs that passed cheap filters
     out, fetches = [], 0
     for job in jobs:
         if ctx.is_seen(job):
             out.append(job)  # pipeline counts it as already seen; no extra request
             continue
         if filters.title_excluded(job["title"], settings) or filters.company_excluded(job["company"], settings):
+            ctx.mark_seen(job)
+            continue
+        if filters.is_internship(job):
             ctx.mark_seen(job)
             continue
         if fetches >= settings.max_desc_fetches:
@@ -87,9 +101,33 @@ def fetch(settings, ctx) -> list[dict]:
             desc = http_client.get_text(job["url"], settings, headers=_HEADERS, log=ctx.log)
         except Exception:
             desc = ""
-        if desc and description_requires_more_experience(desc, settings.max_experience_years):
-            ctx.mark_seen(job)
-            continue
+
+        if desc:
+            # Check applicant count
+            app_cnt, app_disp = parse_applicants(desc)
+            if app_cnt is not None:
+                job["applicants"] = app_cnt
+                job["applicants_display"] = app_disp
+                if settings.max_applicants and app_cnt > settings.max_applicants:
+                    ctx.mark_seen(job)
+                    continue
+
+            # Check internship in description
+            job_with_desc = dict(job, description=desc)
+            if filters.is_internship(job_with_desc):
+                ctx.mark_seen(job)
+                continue
+
+            # Check excluded skills in description
+            if filters.is_excluded_skill(job_with_desc, settings):
+                ctx.mark_seen(job)
+                continue
+
+            # Check experience requirement
+            if description_requires_more_experience(desc, settings.max_experience_years):
+                ctx.mark_seen(job)
+                continue
+
         out.append(job)
         time.sleep(random.uniform(*settings.desc_fetch_delay))
     return out

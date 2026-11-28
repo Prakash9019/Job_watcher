@@ -70,6 +70,7 @@ def build_parser():
     p.add_argument("--once", action="store_true", help="scan once and exit")
     p.add_argument("--sources", help=f"comma-separated subset of: {', '.join(ALL_SOURCE_NAMES)}")
     p.add_argument("--freshness", type=int, metavar="MINUTES", help="freshness window in minutes")
+    p.add_argument("--max-applicants", type=int, metavar="N", help="reject jobs with > N applicants (default 100)")
     p.add_argument("--min-score", type=int, metavar="N", help="minimum relevance score to print a job")
     p.add_argument("--poll-interval", type=int, metavar="SECONDS", help="seconds between cycles")
     p.add_argument("--reset-state", action="store_true", help="forget all seen jobs before scanning")
@@ -98,6 +99,8 @@ def main(argv=None, fetchers=None, sleep=time.sleep, settings=None) -> int:
         names = [n for n in ALL_SOURCE_NAMES if settings.enabled.get(n) and n in known]
     if args.freshness:
         settings.freshness_minutes = args.freshness
+    if args.max_applicants is not None:
+        settings.max_applicants = args.max_applicants
     if args.min_score is not None:
         settings.min_match_score = args.min_score
     if args.poll_interval:

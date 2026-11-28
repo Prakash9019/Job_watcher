@@ -1,18 +1,81 @@
+# =====================================================================
+# Python & Virtual Environments
+# =====================================================================
+.venv/
+/.venv/
+venv/
 /venv/
-/.idea
+env/
+/env/
+remote-job-watcher/.venv/
+./remote-job-watcher/.venv/
+
+# =====================================================================
+# Bytecode & Caches
+# =====================================================================
 **/__pycache__/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
 **/.pytest_cache/
-/.ipynb_checkpoints/
-**/output/
-**/.DS_Store
-*.pyc
+.ipynb_checkpoints/
+dist/
+build/
+*.egg-info/
+
+# =====================================================================
+# Secrets & Environment Variables (Never commit API keys or tokens)
+# =====================================================================
 .env
-dist
-./remote-job-watcher/.env.local
-./remote-job-watcher/.venv
-# job_watcher runtime data
-remote-job-watcher/state/
-remote-job-watcher/logs/
-remote-job-watcher/__pycache__/
-# user-managed company board tokens (keep company_boards.example.json tracked)
+*.env
+.env.*
+remote-job-watcher/.env
+remote-job-watcher/.env.local
+!*.env.example
+!remote-job-watcher/.env.example
+
+# User-managed private company board tokens
 remote-job-watcher/config/company_boards.json
+!remote-job-watcher/config/company_boards.example.json
+
+# =====================================================================
+# Personal & Confidential Documents
+# =====================================================================
+*.pdf
+SuryaPrakash_Resume_SE.pdf
+
+# =====================================================================
+# Runtime Scraper State, Cache & Logs
+# =====================================================================
+*.log
+*new_jobs_log.txt
+remote-job-watcher/logs/
+remote-job-watcher/state/
+remote-job-watcher/output/
+**/output/
+
+# Scraper seen jobs state caches
+seen_jobs.json
+seen_remote_job_urls.json
+remote-job-watcher/seen_jobs.json
+remote-job-watcher/seen_remote_job_urls.json
+data/seen_jobs.json
+
+# =====================================================================
+# Generated Binary Spreadsheets (Optional scrape exports)
+# =====================================================================
+*.xlsx
+*.xls
+
+# =====================================================================
+# IDEs & System Files
+# =====================================================================
+.vscode/
+.idea/
+/.idea/
+.DS_Store
+**/.DS_Store
+Thumbs.db
+desktop.ini

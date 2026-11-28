@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -28,6 +28,26 @@ def canonical_url(url) -> str:
                        parts.path.rstrip("/"), urlencode(query), ""))
 
 
+def _parse_relative_time(text: str, now=None):
+    now = now or datetime.now(timezone.utc)
+    t = text.lower().strip()
+    if t in ("just now", "today"):
+        return now
+    if t == "yesterday":
+        return now - timedelta(days=1)
+    m = re.search(r"(\d+)\s*(minute|hour|day|week|month|year)s?", t)
+    if m:
+        num = int(m.group(1))
+        unit = m.group(2)
+        if unit == "minute": return now - timedelta(minutes=num)
+        if unit == "hour": return now - timedelta(hours=num)
+        if unit == "day": return now - timedelta(days=num)
+        if unit == "week": return now - timedelta(weeks=num)
+        if unit == "month": return now - timedelta(days=num * 30)
+        if unit == "year": return now - timedelta(days=num * 365)
+    return None
+
+
 def parse_datetime(value):
     """Return (aware UTC datetime | None, date_only: bool). Naive values are assumed UTC."""
     if value is None or value != value or value == "":
@@ -51,7 +71,11 @@ def parse_datetime(value):
             try:
                 dt = parsedate_to_datetime(text)  # RFC 822 (RSS)
             except (TypeError, ValueError):
-                return None, False
+                rel = _parse_relative_time(text)
+                if rel:
+                    dt, date_only = rel, False
+                else:
+                    return None, False
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc), date_only
@@ -76,8 +100,30 @@ def source_slug(source: str) -> str:
     return re.sub(r"[^a-z0-9]", "", source.lower())
 
 
+def parse_applicants(text: str) -> tuple[int | None, str]:
+    """Extract applicant count and clean display text from job cards or description HTML."""
+    if not text:
+        return None, ""
+    t = clean_text(text).lower()
+    m_over = re.search(r"over\s+(\d+)\s+applicants?", t)
+    if m_over:
+        return int(m_over.group(1)) + 1, f"{m_over.group(1)}+ applicants"
+    m_first = re.search(r"(?:first|among the first)\s+(\d+)\s+applicants?", t)
+    if m_first:
+        return int(m_first.group(1)), f"<{m_first.group(1)} applicants"
+    m_under = re.search(r"(?:under|less than)\s+(\d+)\s+applicants?", t)
+    if m_under:
+        return int(m_under.group(1)) - 1, f"<{m_under.group(1)} applicants"
+    m_exact = re.search(r"(\d+)\s+applicants?", t)
+    if m_exact:
+        return int(m_exact.group(1)), f"{m_exact.group(1)} applicants"
+    if "be an early applicant" in t:
+        return 20, "Early applicant (<25)"
+    return None, ""
+
+
 def make_job(source, title, company, url, location="", posted=None, description="",
-             tags=None, external_id=None, is_remote=None, now=None):
+             tags=None, external_id=None, is_remote=None, now=None, applicants=None, applicants_display=""):
     """Build the normalized dict, or None when there is no direct http(s) job URL."""
     url = canonical_url(url)
     title = clean_text(title)
@@ -90,6 +136,14 @@ def make_job(source, title, company, url, location="", posted=None, description=
     location = clean_text(location)
     if is_remote is None:
         is_remote = "remote" in location.lower() or "remote" in [t.lower() for t in tags]
+
+    # Auto-extract applicants from description if not already provided
+    if applicants is None and description:
+        parsed_app, parsed_disp = parse_applicants(description)
+        if parsed_app is not None:
+            applicants = parsed_app
+            applicants_display = parsed_disp
+
     return {
         "source": source,
         "external_id": str(external_id) if external_id not in (None, "") else None,
@@ -103,6 +157,8 @@ def make_job(source, title, company, url, location="", posted=None, description=
         "tags": tags,
         "is_remote": bool(is_remote),
         "date_status": "unknown" if dt is None else ("date_only" if date_only else "known"),
+        "applicants": int(applicants) if isinstance(applicants, (int, float)) else None,
+        "applicants_display": str(applicants_display or (f"{applicants} applicants" if isinstance(applicants, int) else "")),
     }
 
 

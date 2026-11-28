@@ -49,12 +49,12 @@ LOCATIONS = [
 # Number of pages to fetch per location (LinkedIn returns ~10-25 jobs per page)
 PAGES_PER_LOCATION = 2
 
-# Target roles (Full Stack / Frontend / Backend / React / Node / Mobile)
+# Target roles (Full Stack / Frontend / Backend / React / Node / Python / AI)
 KEYWORDS = (
     '"Full Stack Developer" OR "Software Development Engineer" OR '
     '"Software Engineer" OR "Frontend Developer" OR "Backend Developer" OR '
     '"React Developer" OR "React Native Developer" OR "Node.js Developer" OR '
-    '"MERN Stack Developer" OR "JavaScript Developer" OR "Angular Developer"'
+    '"Python Developer" OR "FastAPI Developer" OR "AI Engineer"'
 )
 
 EXPERIENCE_LEVEL = "2,3"     # 2=Entry level, 3=Associate (excludes fresher-only/internship roles)
@@ -62,19 +62,20 @@ EXPERIENCE_LEVEL = "2,3"     # 2=Entry level, 3=Associate (excludes fresher-only
 # 3. FRESHNESS & SORTING (Sorted by Most Recent)
 # -------------------------------------------------------------
 # Change this value depending on your needs:
-#   "1200"   -> Past 20 minutes (recommended for continuous background polling every 5 mins)
-#   "86400"  -> Past 24 hours (1 day)   <-- CURRENT SETTING (catches all posts in the last 24h)
-#   "172800" -> Past 48 hours (2 days)  <-- USE THIS IF YOU MISSED THE PAST 2 DAYS
-#   "604800" -> Past 1 week (7 days)
-TIME_POSTED_RANGE = "86400"
+#   "3600"   -> Past 1 hour (ultra-fresh)
+#   "7200"   -> Past 2 hours
+#   "14400"  -> Past 4 hours
+#   "86400"  -> Past 24 hours (1 day)
+TIME_POSTED_RANGE = "1200"
 
 # Sort parameter: "DD" = Date Descending (Newest / Most recent posts first)
 #                 "R"  = Most relevant
 SORT_BY = "DD"
 
-# 4. EXPERIENCE FILTERING (Strictly <= 2 Years)
+# 4. EXPERIENCE & APPLICANT FILTERING
 # -------------------------------------------------------------
-MAX_EXPERIENCE_YEARS = 2     # Reject jobs requiring > 2 years of experience
+MAX_EXPERIENCE_YEARS = 2     # Reject jobs requiring > 2 years of experience (candidate has 0-2 yrs)
+MAX_APPLICANTS = 100         # Reject postings with > 100 applications
 
 # 5. GEMINI AI INTEGRATION (For analyzing Job Descriptions)
 # -------------------------------------------------------------
@@ -83,14 +84,28 @@ MAX_EXPERIENCE_YEARS = 2     # Reject jobs requiring > 2 years of experience
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = "gemini-1.5-flash"  # Fast, accurate, free-tier friendly
 
-# Skip jobs whose title indicates senior or experienced levels
+# Skip jobs whose title indicates senior levels OR excluded technologies
 TITLE_EXCLUDE_KEYWORDS = [
+    # Seniority exclusions (0-2 years candidate)
     "senior", "sr.", "sr ", "lead", "principal", "manager", "architect",
-    "staff", " ii", " iii", " iv", " 2", " 3", "3+", "4+", "5+", "6+", "7+",
+    "staff", " ii", " iii", " iv", " 2", " 3", "3+", "4+", "5+", "6+", "7+", "8+",
     "sde 2", "sde ii", "sde-2", "sde-ii", "sde 3", "sde iii",
     "software engineer 2", "software engineer ii",
-    "tech lead", "team lead", "director",
-    "intern", "internship", "trainee", "fresher", "apprentice", "campus"
+    "tech lead", "team lead", "director", "head of",
+    # Zero Internship Policy
+    "intern", "interns", "internship", "internships", "trainee", "trainees",
+    "fresher", "freshers", "apprentice", "apprenticeship", "campus", "co-op", "coop",
+    # Excluded technologies (.NET, C#, PHP, Angular, Flutter, etc.)
+    ".net", "dotnet", "asp.net", "c#", "c sharp", "csharp", "c-sharp", "vb.net", "wpf", "wcf", "blazor",
+    "flutter", "dart", "angular", "angularjs", "php", "wordpress", "laravel", "symfony", "codeigniter",
+    "ruby", "rails", "ruby on rails", "ios", "swift", "objective-c",
+    "salesforce", "apex", "sap", "abap",
+    "qa", "qa engineer", "quality assurance", "test engineer", "software test engineer", "sdet", "testing",
+    "articulate", "e-learning", "elearning",
+    # Non-technical roles
+    "recruiter", "recruitment", "talent acquisition", "human resources", "hr executive",
+    "mechanical", "civil", "electrical engineer", "hardware lab",
+    "sales executive", "business development executive", "bde", "accountant", "content writer",
 ]
 
 # Skip companies (case-insensitive partial match)
@@ -486,8 +501,43 @@ def play_alert_sound():
         print("\a", end="", flush=True)
 
 
+def extract_applicant_count(html):
+    t = html.lower()
+    m_over = re.search(r"over\s+(\d+)\s+applicants?", t)
+    if m_over:
+        return int(m_over.group(1)) + 1, f"{m_over.group(1)}+ applicants"
+    m_first = re.search(r"(?:first|among the first)\s+(\d+)\s+applicants?", t)
+    if m_first:
+        return int(m_first.group(1)), f"<{m_first.group(1)} applicants"
+    m_under = re.search(r"(?:under|less than)\s+(\d+)\s+applicants?", t)
+    if m_under:
+        return int(m_under.group(1)) - 1, f"<{m_under.group(1)} applicants"
+    m_exact = re.search(r"(\d+)\s+applicants?", t)
+    if m_exact:
+        return int(m_exact.group(1)), f"{m_exact.group(1)} applicants"
+    if "be an early applicant" in t:
+        return 20, "Early applicant (<25)"
+    return None, ""
+
+
 def main():
+    global TIME_POSTED_RANGE, MAX_APPLICANTS
     run_once = RUN_ONCE or ("--once" in sys.argv)
+
+    if "--hours" in sys.argv:
+        try:
+            h_idx = sys.argv.index("--hours")
+            hours_val = float(sys.argv[h_idx + 1])
+            TIME_POSTED_RANGE = str(int(hours_val * 3600))
+        except (IndexError, ValueError):
+            pass
+
+    if "--max-applicants" in sys.argv:
+        try:
+            a_idx = sys.argv.index("--max-applicants")
+            MAX_APPLICANTS = int(sys.argv[a_idx + 1])
+        except (IndexError, ValueError):
+            pass
 
     if "--reset-seen" in sys.argv or "--fresh" in sys.argv:
         if os.path.exists(SEEN_JOBS_FILE):
@@ -499,7 +549,8 @@ def main():
     print(f"🚀 LinkedIn Job Watcher Started {'[1-TIME CATCHUP SCAN]' if run_once else '[CONTINUOUS WATCHER]'}")
     print("📍 Target Regions: Hyderabad | Bengaluru | Chennai | Kerala")
     print(f"⏱️ Freshness Window: {TIME_POSTED_RANGE}s (~{int(TIME_POSTED_RANGE)//3600} hours) | Sorted by: Newest First")
-    print(f"🎯 Max Experience: <= {MAX_EXPERIENCE_YEARS} years")
+    print(f"🎯 Max Experience: <= {MAX_EXPERIENCE_YEARS} years (Candidate: 0-2 yrs, Zero Internships)")
+    print(f"👥 Max Applicants: <= {MAX_APPLICANTS} applications")
     if GEMINI_API_KEY:
         print(f"🤖 Gemini AI Filtering: ENABLED ({GEMINI_MODEL})")
     else:
@@ -537,6 +588,34 @@ def main():
             for job in candidate_jobs[:MAX_DESC_FETCHES_PER_CYCLE]:
                 desc_html = fetch_job_description(job["url"])
                 if desc_html:
+                    # Check applicant count
+                    app_cnt, app_disp = extract_applicant_count(desc_html)
+                    if app_cnt is not None:
+                        job["applicants"] = app_cnt
+                        job["applicants_display"] = app_disp
+                        if app_cnt > MAX_APPLICANTS:
+                            seen.add(job["id"])
+                            print(f"  ❌ Filtered out: {job['title']} at {job['company']} -> Over applicant limit ({app_disp} > {MAX_APPLICANTS})")
+                            time.sleep(random.uniform(*DESC_FETCH_DELAY_RANGE))
+                            continue
+
+                    # Check internship in description
+                    desc_lower = desc_html.lower()
+                    if any(kw in desc_lower for kw in ["internship", "intern role", "summer intern", "winter intern", "pre-placement offer", "ppo"]):
+                        if not any(kw in desc_lower for kw in ["full-time", "full time", "permanent"]):
+                            seen.add(job["id"])
+                            print(f"  ❌ Filtered out: {job['title']} at {job['company']} -> Internship in description")
+                            time.sleep(random.uniform(*DESC_FETCH_DELAY_RANGE))
+                            continue
+
+                    # Check excluded skills in description
+                    hard_exclude = [".net", "dotnet", "asp.net", "c#", "c sharp", "csharp", "php", "wordpress", "angular", "flutter", "salesforce"]
+                    if any(kw in desc_lower for kw in hard_exclude) and not any(kw in desc_lower for kw in ["python", "react", "fastapi", "node", "typescript"]):
+                        seen.add(job["id"])
+                        print(f"  ❌ Filtered out: {job['title']} at {job['company']} -> Excluded technology in description")
+                        time.sleep(random.uniform(*DESC_FETCH_DELAY_RANGE))
+                        continue
+
                     too_high, reason = check_experience_suitability(job, desc_html)
                     if too_high:
                         seen.add(job["id"])

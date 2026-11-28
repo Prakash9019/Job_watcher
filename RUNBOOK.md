@@ -1,0 +1,283 @@
+# Job Watcher & Dashboard — Operations Runbook
+
+This guide covers how to run, monitor, configure, and troubleshoot the Job Watcher suite and its Web Dashboard with automatic background scheduling.
+
+---
+
+## 0. Python Environment Setup & Quick Execution
+
+### Quick Environment Fix (If you see `No Python at '...'` error)
+If your virtual environment breaks because of changed Python paths or machine moves, run this single command in PowerShell to recreate it cleanly:
+
+```powershell
+Remove-Item -Recurse -Force "remote-job-watcher\.venv"; py -3.10 -m venv --system-site-packages "remote-job-watcher\.venv"
+```
+
+### How to Activate the Environment
+To work inside the activated virtual environment in PowerShell:
+
+```powershell
+# From project root:
+.\remote-job-watcher\.venv\Scripts\Activate.ps1
+```
+*(If PowerShell blocks script execution, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`)*
+
+### Run Directly Without Activating (Recommended)
+You do **not** even need to activate the environment or switch directories. You can run any watcher or dashboard directly from the project root (`C:\Users\HI\Job_watcher`):
+
+```powershell
+# 1. Launch Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
+
+# 2. Run LinkedIn Hub Scanner (Hyderabad, Bangalore, Chennai, Kerala <= 2 Yrs)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\linkedin_job_watcher.py --once
+
+# 3. Run Bulk Remote Watcher (Strict 24-Hour Scan across all platforms)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 1440 --once
+
+# 4. Consolidate and deduplicate job files manually
+& ".\remote-job-watcher\.venv\Scripts\python.exe" consolidate_jobs.py
+```
+
+---
+
+## 1. Quick Start: Launching Dashboard + Auto-Scheduler
+
+A single startup command launches both the **Web Dashboard** and the **Automatic Background Scheduler** (APScheduler running every 5 minutes):
+
+### Single Startup Command
+
+From the project root:
+
+```powershell
+python dashboard.py
+```
+
+- **Dashboard UI**: Launches on `http://localhost:5000`
+- **Background Scheduler**: Starts automatically in the background using `APScheduler`. Runs the bulk watcher every **5 minutes** with `--freshness 1440 --once`.
+- **Concurrency Guard**: Thread-safe lock prevents overlapping executions if manual sync or previous scan is running.
+- **Permanent Retention**: All historical jobs (**451 records**) are permanently preserved (zero automatic deletion).
+
+### Access the Interface
+
+Open your browser and navigate to:
+👉 **`http://localhost:5000`**
+
+- **All Jobs Tab**: Master archive of all 451 deduplicated historical records preserved permanently.
+- **Last 24 Hours Tab**: Rolling daily window of active postings (136 jobs).
+- **Last 3–4 Hours Tab**: Ultra-fresh postings published in the last 3–4 hours (with live green pulse).
+- **Next Auto-Sync Countdown**: Real-time ticker in the top navbar showing the countdown to the next scheduled run (e.g. `Next auto-sync: in 4m 12s`).
+- **Sync Now Button**: Triggers an immediate manual scan on-demand without waiting for the next 5-minute interval.
+- **Automatic Live Refresh**: Dashboard reloads fresh listings automatically upon completion of any scheduled or manual sync.
+- **Logs Button**: Expands the live terminal output and platform status drawer.
+
+*(To run on another port, set `$env:PORT=8080; python dashboard.py`)*
+
+---
+
+## 2. CLI Execution Guide
+
+If you prefer running watchers directly from the terminal without the web server, use the commands below.
+
+### A. Bulk Watcher (All Configured Platforms)
+
+Navigate into `remote-job-watcher/`:
+
+```powershell
+cd remote-job-watcher
+```
+
+#### 1. Strict 24-Hour Scan (Recommended for Daily Checks)
+Scans all 11 enabled platforms and filters strictly for jobs posted within the last 24 hours:
+
+```powershell
+python job_watcher.py --freshness 1440 --once
+```
+
+#### 2. Weekly Catch-up Scan (7-Day Lookback)
+Best for discovering remote jobs on boards that publish less frequently (Remote OK, WWR, Jobicy):
+
+```powershell
+python job_watcher.py --freshness 10080 --once
+```
+
+#### 3. Continuous Background Watcher
+Polls all sources every 15 minutes and emits system alerts when a new match is found:
+
+```powershell
+python job_watcher.py
+# Press Ctrl + C to stop cleanly (state is automatically saved)
+```
+
+#### 4. Resetting History (Fresh Scan from Scratch)
+Forget previously seen jobs and re-evaluate everything:
+
+```powershell
+python job_watcher.py --reset-state --once
+```
+*(⚠️ Note: Never use `--reset-state` during normal daily runs to avoid duplicate notifications).*
+
+---
+
+### B. Running Individual Platforms Individually
+
+You can query any single platform using the `--sources` flag:
+
+```powershell
+# LinkedIn only
+python job_watcher.py --sources linkedin --once
+
+# Indeed only
+python job_watcher.py --sources indeed --once
+
+# Remote OK only
+python job_watcher.py --sources remoteok --freshness 10080 --once
+
+# Jobicy only
+python job_watcher.py --sources jobicy --once
+
+# We Work Remotely only
+python job_watcher.py --sources wwr --once
+
+# Greenhouse Company Boards only
+python job_watcher.py --sources greenhouse --once
+
+# Lever Company Boards only
+python job_watcher.py --sources lever --once
+
+# Hacker News ("Who is hiring?") only
+python job_watcher.py --sources hn --freshness 43200 --once
+
+# Y Combinator only
+python job_watcher.py --sources yc --freshness 129600 --once
+```
+
+---
+
+### C. Running Standalone Specialized Watchers
+
+The repository also includes standalone scripts for specific workflows:
+
+| Script | Working Directory | Command | Description |
+|---|---|---|---|
+| **LinkedIn Deep Hub Scanner** | `remote-job-watcher/` | `python linkedin_job_watcher.py --once` | Scans LinkedIn Guest API across Hyderabad, Bangalore, Chennai, and Kerala with <= 2 Yrs experience filters. Outputs to `fresh_jobs.md`. |
+| **Remote Boards Standalone** | `remote-job-watcher/` | `python remote_job_watcher.py` | Standalone script polling Remote OK, Remotive, Himalayas, and Jobicy. |
+| **Root Resume Watcher** | Root `.` | `python watcher.py --once` | Scrapes JobSpy sites and compares description keywords against `SuryaPrakash_Resume_SE.pdf`. |
+| **JobSpy Raw Scrape Test** | Root `.` | `python run_scrape.py` | Directly calls `jobspy.scrape_jobs` and dumps raw data into `jobs.csv`. |
+
+---
+
+## 3. Storage & Output Verification
+
+Collected postings are written to multiple accessible formats in real-time:
+
+### Primary Output Files
+
+| File Path | Format | Description |
+|---|---|---|
+| `CONSOLIDATED_JOBS_24H.md` | Markdown | Clickable links for all jobs posted strictly in the **last 24 hours**. |
+| `consolidated_jobs_24h.xlsx` | Excel | Styled spreadsheet with clickable URLs for jobs from the **last 24 hours**. |
+| `consolidated_jobs_24h.csv` | CSV | Standard CSV dataset of fresh **24-hour jobs**. |
+| `consolidated_jobs_24h.json` | JSON | Machine-readable JSON array of **24-hour jobs**. |
+| `CONSOLIDATED_JOBS.md` | Markdown | Master historical archive of **all deduplicated jobs (239 records)**. |
+| `consolidated_jobs.xlsx` | Excel | Master historical archive in Excel. |
+| `consolidated_jobs.csv` | CSV | Master historical archive in CSV. |
+| `consolidated_jobs.json` | JSON | Master historical archive in JSON. |
+| `remote-job-watcher/output/jobs.xlsx` | Excel | Cumulative spreadsheet updated after each bulk cycle. |
+| `remote-job-watcher/output/jobs.csv` | CSV | Cumulative CSV rows appended after each cycle. |
+| `remote-job-watcher/state/seen_jobs.json` | JSON | Persistent seen-job registry to prevent duplicate entries. |
+| `remote-job-watcher/logs/new_jobs.log` | Text Log | Detailed line-by-line audit log of newly discovered jobs. |
+
+### How to Re-Run Dataset Consolidation
+
+To manually consolidate and deduplicate all records from all files without scraping again:
+
+```powershell
+python consolidate_jobs.py
+```
+
+---
+
+## 4. Configuration & Customization
+
+All watcher rules and thresholds are configured in `remote-job-watcher/config.py` or `.env`.
+
+### A. Configuring Company Boards (Greenhouse & Lever)
+
+Track specific tech companies by editing `remote-job-watcher/config/company_boards.json`:
+
+```json
+{
+  "greenhouse": [
+    "canonical",
+    "cloudflare",
+    "stripe",
+    "elastic",
+    "contentful",
+    "inmobi",
+    "groww"
+  ],
+  "lever": [
+    "spotify",
+    "palantir",
+    "binance",
+    "kinsta",
+    "crypto",
+    "wealthfront",
+    "zeta",
+    "porter"
+  ]
+}
+```
+*To find a token: Visit a company's career page (e.g., `boards.greenhouse.io/<token>` or `jobs.lever.co/<site>`). Add that token to the list above.*
+
+### B. Adjusting Keywords & Exclusions
+
+In `remote-job-watcher/config.py`:
+- `KEYWORDS`: Add or remove skills (e.g. `"fastapi"`, `"react native"`, `"go"`, `"rust"`).
+- `TITLE_EXCLUDE_KEYWORDS`: Seniority exclusion list (`"senior"`, `"lead"`, `"principal"`, `"manager"`).
+- `LOCATION`: Target region (default: `"India"`).
+- `REMOTE_LOCATION_KEYWORDS`: Accepted regions for remote boards (`"india"`, `"asia"`, `"worldwide"`, `"global"`, `"anywhere"`, `"remote"`).
+
+---
+
+## 5. Troubleshooting & Platform Notes
+
+### Why Did Remote OK or Remotive Return 0 Jobs in a 24-Hour Scan?
+- **Remote OK**: Their public API has 98 total jobs, but only publishes 2–3 developer jobs per week. Its newest listing is currently ~55 hours old. In a strict `< 24h` scan, it returns 0. To see Remote OK jobs, run with `--freshness 10080` (7 days).
+- **Remotive**: Their free API (`api/remote-jobs`) is hard-capped at 16 jobs total and enforces a 24-hour publication delay. Their newest software development posting is ~5 days old.
+
+### Why Are Glassdoor, Google Jobs, and Naukri Disabled?
+- **Naukri**: Enforces Cloudflare 406 CAPTCHA on automated requests.
+- **Glassdoor**: Returns HTTP 400 location parsing errors for regions outside the US without paid proxies.
+- **Google Jobs**: Google changed its asynchronous SERP callback format.
+- *These are safely disabled in `config.py` (`"glassdoor": False, "google": False, "naukri": False`) so they do not slow down your active watchers.*
+
+### Rate Limiting / 429 Client Errors
+- LinkedIn guest searches occasionally receive HTTP 429 when polling rapidly. The watcher includes automated exponential backoff (`retrying in 3s...`) and continues gracefully without crashing.
+
+### "No Python at 'C:\Users\...\python.exe'" or "Python was not found"
+- **Cause**: The virtual environment (`.venv`) contains a hardcoded pointer to an interpreter path that does not exist on your current machine or user profile.
+- **Permanent Fix**: Run this single line in PowerShell from the project root:
+  ```powershell
+  Remove-Item -Recurse -Force "remote-job-watcher\.venv"; py -3.10 -m venv --system-site-packages "remote-job-watcher\.venv"
+  ```
+  After this, activating with `.\remote-job-watcher\.venv\Scripts\Activate.ps1` or running directly via `& ".\remote-job-watcher\.venv\Scripts\python.exe"` works without errors.
+
+---
+
+## 6. Running Automated Tests
+
+To ensure data integrity, parsers, and endpoints are healthy, run the full test suite:
+
+```powershell
+python -m pytest
+```
+
+Expected output:
+```
+============================== 67 passed in ~5s ==============================
+```
+- `tests/test_dashboard.py`: Verifies Flask endpoints, `/api/jobs`, and sync locking.
+- `remote-job-watcher/tests/test_watcher.py`: Verifies URL normalization, filters, and scoring.
+- `tests/test_matching_and_watcher.py`: Verifies resume parsing and deduplication.

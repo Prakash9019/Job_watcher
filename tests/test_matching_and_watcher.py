@@ -34,6 +34,28 @@ def test_experience_mismatch_too_high():
     assert res["match_status"] == "EXPERIENCE_TOO_HIGH"
     assert "Requires 8+ years" in res["reasons"][0]
 
+def test_internship_excluded():
+    job_title = {"title": "Full Stack Developer Intern", "description": "Internship opportunity for 6 months."}
+    res = evaluate_job_match(job_title)
+    assert res["match_status"] == "INTERNSHIP_EXCLUDED"
+    assert res["match_score"] == 0
+
+    job_desc = {"title": "Software Engineer", "description": "This is a summer intern position with stipend."}
+    res_desc = evaluate_job_match(job_desc)
+    assert res_desc["match_status"] == "INTERNSHIP_EXCLUDED"
+    assert res_desc["match_score"] == 0
+
+def test_excluded_skills_dotnet_csharp():
+    job_dotnet = {"title": ".NET Full Stack Developer", "description": "C# .NET developer needed."}
+    res_dotnet = evaluate_job_match(job_dotnet)
+    assert res_dotnet["match_status"] == "EXCLUDED_SKILL"
+    assert res_dotnet["match_score"] == 0
+
+    job_csharp = {"title": "Backend Developer – C#/.NET / Node.js", "description": "C# and .NET experience required."}
+    res_csharp = evaluate_job_match(job_csharp)
+    assert res_csharp["match_status"] == "EXCLUDED_SKILL"
+    assert res_csharp["match_score"] == 0
+
 def test_deduplication_and_persistence():
     test_db = "data/seen_jobs_test.json"
     if os.path.exists(test_db):

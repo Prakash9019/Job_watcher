@@ -7,18 +7,19 @@ from functools import lru_cache
 
 from models import parse_datetime, source_slug
 
-_WORD = "a-z0-9"
+_WORD = "a-zA-Z0-9_"
 
 
 @lru_cache(maxsize=None)
 def _pattern(kw: str, plural: bool) -> re.Pattern:
-    """Match kw as a whole word/phrase, so 'intern' does not hit 'internal'."""
-    kw = kw.lower()
+    """Match kw with word/token boundaries so 'intern' doesn't match 'internal',
+    and special tokens like '.net' and 'c#' match accurately."""
+    kw = kw.lower().strip()
     pat = re.escape(kw)
-    if kw[0].isalnum():
+    if kw[0].isalnum() or kw.startswith('.'):
         pat = f"(?<![{_WORD}])" + pat
-    if kw[-1].isalnum():
-        pat += ("s?" if plural else "") + f"(?![{_WORD}])"
+    if kw[-1].isalnum() or kw.endswith('#') or kw.endswith('+'):
+        pat += ("s?" if plural and kw[-1].isalnum() else "") + f"(?![{_WORD}])"
     return re.compile(pat)
 
 
@@ -34,6 +35,96 @@ def title_excluded(title: str, settings) -> bool:
 def company_excluded(company: str, settings) -> bool:
     c = company.lower()
     return any(k.lower() in c for k in settings.company_exclude if k.strip())
+
+
+def is_internship(job: dict) -> bool:
+    """Strictly reject any internship / trainee / fresher / apprentice role."""
+    title = f" {job.get('title', '')} "
+    intern_kws = [
+        "intern", "interns", "internship", "internships", "trainee", "trainees",
+        "fresher", "freshers", "apprentice", "apprenticeship", "campus", "co-op", "coop"
+    ]
+    if _contains_any(title, intern_kws, plural=True):
+        return True
+    
+    tags = " ".join(job.get("tags", []))
+    if tags and _contains_any(tags, intern_kws, plural=True):
+        return True
+
+    desc = job.get("description", "")
+    if desc:
+        desc_intern_kws = [
+            "internship", "intern position", "intern role", "summer intern", "winter intern",
+            "intern stipend", "pre-placement offer", "ppo"
+        ]
+        if _contains_any(desc, desc_intern_kws, plural=True):
+            # If not explicitly marked full-time
+            if not _contains_any(desc, ["full-time", "full time", "permanent"]):
+                return True
+    return False
+
+
+def is_excluded_skill(job: dict, settings) -> bool:
+    """Reject jobs requiring technologies the candidate does not know (.NET, C#, PHP, Angular, Flutter, etc.)."""
+    title = f" {job.get('title', '')} "
+    if _contains_any(title, settings.excluded_skills):
+        return True
+
+    tags = " ".join(job.get("tags", []))
+    if tags and _contains_any(tags, settings.excluded_skills):
+        return True
+
+    desc = job.get("description", "")
+    if desc:
+        hard_exclude = [
+            ".net", "dotnet", "asp.net", "c#", "c sharp", "csharp", "vb.net",
+            "php", "wordpress", "angular", "flutter", "salesforce", "ruby on rails"
+        ]
+        if _contains_any(desc, hard_exclude):
+            candidate_core = ["python", "react", "fastapi", "node.js", "nodejs", "typescript", "express"]
+            has_core = _contains_any(desc, candidate_core)
+            if not has_core:
+                return True
+    return False
+
+
+def description_requires_more_experience(text: str, max_years: int = 2) -> bool:
+    """Check if the description explicitly requires > max_years (e.g. 3+, 4+, 5+ years)."""
+    if not text or not isinstance(text, str):
+        return False
+    t = text.lower()
+    patterns = [
+        r"(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)(?:\s+of)?\s+(?:relevant\s+|work\s+|professional\s+)?(?:experience|exp)?",
+        r"(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)",
+        r"(?:minimum|min|at least)\s*(?:of)?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)",
+        r"(?:experience|exp)\s*(?::|of|-)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)",
+    ]
+    found = []
+    for pat in patterns:
+        for m in re.finditer(pat, t):
+            try:
+                found.append(float(m.group(1)))
+            except ValueError:
+                pass
+    if found and min(found) > max_years:
+        return True
+    return False
+
+
+def applicant_count_exceeded(job: dict, settings) -> bool:
+    """Reject postings that have exceeded the user's application threshold (> 100 applications)."""
+    if not settings.max_applicants:
+        return False
+    app_count = job.get("applicants")
+    if app_count is not None and isinstance(app_count, (int, float)):
+        return app_count > settings.max_applicants
+    
+    desc = str(job.get("description", "")).lower()
+    if desc:
+        m_over = re.search(r"over\s+(\d+)\s+applicants?", desc)
+        if m_over and int(m_over.group(1)) >= settings.max_applicants:
+            return True
+    return False
 
 
 def keyword_match(job: dict, settings) -> bool:
@@ -56,8 +147,11 @@ def location_ok(job: dict, settings) -> bool:
         return False  # explicit region lock-out beats any 'remote' mention
     if source_slug(job["source"]) not in settings.location_checked:
         return True  # location already applied by the source's own query
-    loc = _location_text(job)
+    loc = (job.get("location") or "").strip()
     if not loc:
+        tags_text = " ".join(job.get("tags", []))
+        if _contains_any(tags_text, settings.remote_location_keywords):
+            return True
         return bool(job.get("is_remote"))  # remote boards with no stated restriction pass
     return _contains_any(loc, settings.remote_location_keywords)
 
@@ -75,6 +169,8 @@ def score_job(job: dict, settings, now=None) -> int:
         score += settings.score_eligibility            # India / global / worldwide eligibility
     if freshness(job, settings, now) == "fresh":
         score += settings.score_fresh                  # recent source-provided date
+    if job.get("applicants") is not None and job["applicants"] <= settings.max_applicants:
+        score += settings.score_low_applicants         # early / low applicant bonus (<100 applicants)
     return score
 
 
@@ -92,18 +188,44 @@ def freshness(job: dict, settings, now=None) -> str:
 
 def evaluate(job: dict, settings, now=None) -> str:
     """Return 'ok', 'old', 'unknown_date', 'excluded' or 'nomatch'."""
+    # 1. Title or Company exclusion
     if title_excluded(job["title"], settings) or company_excluded(job["company"], settings):
         return "excluded"
+    
+    # 2. Strict Internship rejection
+    if is_internship(job):
+        return "excluded"
+
+    # 3. Excluded Skills (.NET, C#, PHP, Angular, Flutter, etc.)
+    if is_excluded_skill(job, settings):
+        return "excluded"
+
+    # 4. Applicant count check (<= 100 applications)
+    if applicant_count_exceeded(job, settings):
+        return "excluded"
+
+    # 5. Experience requirement check on description (<= 2 years)
+    if description_requires_more_experience(job.get("description", ""), settings.max_experience_years):
+        return "excluded"
+
+    # 6. Region exclusion
     if location_ineligible(job, settings):
-        return "excluded"  # explicit region lock-out (US only / EU only / ...)
+        return "excluded"
+
+    # 7. Freshness check
     if settings.strict_freshness:
         f = freshness(job, settings, now)
         if f == "old":
             return "old"
         if f == "unknown" and not settings.print_unknown_date:
             return "unknown_date"
+
+    # 8. Keywords match
     if source_slug(job["source"]) not in settings.server_filtered and not keyword_match(job, settings):
         return "nomatch"
+
+    # 9. Location match
     if not location_ok(job, settings):
         return "nomatch"
+
     return "ok"

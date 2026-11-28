@@ -20,5 +20,21 @@ def parse(data) -> list[dict]:
 
 
 def fetch(settings, ctx) -> list[dict]:
-    return parse(http_client.get_json("https://jobicy.com/api/v2/remote-jobs", settings,
-                                      params={"count": 50, "industry": "dev"}, log=ctx.log))
+    jobs, seen_urls = [], set()
+    queries = [
+        {"count": 50, "industry": "dev", "geo": "anywhere"},
+        {"count": 50, "industry": "dev"},
+    ]
+    for params in queries:
+        try:
+            data = http_client.get_json("https://jobicy.com/api/v2/remote-jobs", settings,
+                                        params=params, log=ctx.log)
+            for j in parse(data):
+                if j["url"] not in seen_urls:
+                    seen_urls.add(j["url"])
+                    jobs.append(j)
+        except Exception as exc:
+            if not jobs:
+                raise exc
+            break
+    return jobs

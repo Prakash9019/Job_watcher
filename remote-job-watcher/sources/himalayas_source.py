@@ -27,5 +27,17 @@ def parse(data) -> list[dict]:
 
 
 def fetch(settings, ctx) -> list[dict]:
-    return parse(http_client.get_json("https://himalayas.app/jobs/api", settings,
-                                      params={"limit": 50}, log=ctx.log))
+    jobs, seen_urls = [], set()
+    for offset in (0, 20, 40):
+        try:
+            data = http_client.get_json("https://himalayas.app/jobs/api", settings,
+                                        params={"offset": offset}, log=ctx.log)
+            for j in parse(data):
+                if j["url"] not in seen_urls:
+                    seen_urls.add(j["url"])
+                    jobs.append(j)
+        except Exception as exc:
+            if not jobs:
+                raise exc
+            break
+    return jobs
