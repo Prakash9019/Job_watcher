@@ -48,7 +48,7 @@ TITLE_EXCLUDE_KEYWORDS = [
     "senior", "sr.", "sr ", "lead", "principal", "staff", "manager", "director", "head of",
     "architect", "sde 2", "sde ii", "sde-2", "sde-ii", "sde 3", "sde iii",
     "software engineer 2", "software engineer ii",
-    " ii", " iii", " iv", " 2", " 3", "3+", "4+", "5+", "6+", "7+", "8+",
+    " ii", " iii", " iv", "3+", "4+", "5+", "6+", "7+", "8+",
     # Zero Internship Policy
     "intern", "interns", "internship", "internships", "trainee", "trainees",
     "fresher", "freshers", "apprentice", "apprenticeship", "campus", "co-op", "coop",

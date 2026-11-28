@@ -29,13 +29,17 @@ You do **not** even need to activate the environment or switch directories. You 
 # 1. Launch Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
 
-# 2. Run LinkedIn Hub Scanner (Hyderabad, Bangalore, Chennai, Kerala <= 2 Yrs)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\linkedin_job_watcher.py --once
+# 2. Ultra-Fresh Scans (Jobs posted in the last 1 or 2 hours, < 100 applications)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 60 --once   # Past 1 Hour
+& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 120 --once  # Past 2 Hours
 
-# 3. Run Bulk Remote Watcher (Strict 24-Hour Scan across all platforms)
+# 3. Run LinkedIn Hub Scanner (Hyderabad, Bangalore, Chennai, Kerala <= 2 Yrs, < 100 Apps)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\linkedin_job_watcher.py --hours 2 --once
+
+# 4. Run Bulk Remote Watcher (24-Hour Scan across all platforms)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 1440 --once
 
-# 4. Consolidate and deduplicate job files manually
+# 5. Consolidate and deduplicate job files manually
 & ".\remote-job-watcher\.venv\Scripts\python.exe" consolidate_jobs.py
 ```
 
@@ -63,9 +67,11 @@ python dashboard.py
 Open your browser and navigate to:
 👉 **`http://localhost:5000`**
 
-- **All Jobs Tab**: Master archive of all 451 deduplicated historical records preserved permanently.
-- **Last 24 Hours Tab**: Rolling daily window of active postings (136 jobs).
-- **Last 3–4 Hours Tab**: Ultra-fresh postings published in the last 3–4 hours (with live green pulse).
+- **All Jobs Tab**: Master archive of all deduplicated eligible historical records (0-2 yrs, zero intern, no .NET/C#).
+- **Last 24 Hours Tab**: Rolling daily window of active postings.
+- **Last 3–4 Hours Tab**: Fresh postings published in the last 3–4 hours (with live green pulse).
+- **Last 1–2 Hours Tab**: Ultra-fresh postings published in the last 1–2 hours (with live green pulse).
+- **< 100 Apps Filter**: Instant toggle to show only postings with under 100 applications (early applicants).
 - **Next Auto-Sync Countdown**: Real-time ticker in the top navbar showing the countdown to the next scheduled run (e.g. `Next auto-sync: in 4m 12s`).
 - **Sync Now Button**: Triggers an immediate manual scan on-demand without waiting for the next 5-minute interval.
 - **Automatic Live Refresh**: Dashboard reloads fresh listings automatically upon completion of any scheduled or manual sync.
@@ -75,9 +81,39 @@ Open your browser and navigate to:
 
 ---
 
-## 2. CLI Execution Guide
+## 2. Freshness Range Documentation & CLI Execution Guide
 
-If you prefer running watchers directly from the terminal without the web server, use the commands below.
+You can run scans with strict freshness windows and applicant thresholds depending on how recently you want jobs posted.
+
+### Freshness Range Quick Reference
+
+| Range | Flag | Description | Best For |
+|---|---|---|---|
+| **Past 1 Hour** | `--freshness 60` | Only postings uploaded in the last 60 minutes | Ultra-fresh immediate discovery |
+| **Past 2 Hours** | `--freshness 120` | Only postings uploaded in the last 1–2 hours | Fast response / early applicant |
+| **Past 4 Hours** | `--freshness 240` | Postings uploaded within 3–4 hours | Morning or mid-day check |
+| **Past 24 Hours** | `--freshness 1440` | Standard daily lookback window | Daily catch-up scans |
+| **Past 7 Days** | `--freshness 10080` | Weekly catch-up on slower remote boards | Discovering weekly roles |
+
+### Candidate Profile & Strict Filtering Rules
+
+All watchers and consolidation scripts automatically enforce these rules:
+1. **Experience**: Strictly **0 to 2 years** (`MAX_EXPERIENCE_YEARS = 2`). Any job requiring 3+, 4+, 5+ years or senior/lead/principal titles is 100% rejected.
+2. **Zero Internship Policy**: Strictly **0 internships**. All internship, trainee, fresher, apprentice, co-op, or campus roles are 100% rejected.
+3. **Application Count**: Tracks and filters for **< 100 applications** (`--max-applicants 100`). Jobs that have already exceeded 100 applications are filtered out.
+4. **Excluded Skills (Candidate does not know / does not want)**:
+   - **.NET & C#**: `.NET`, `dotnet`, `ASP.NET`, `C#`, `C sharp`, `csharp`, `VB.NET`, `WPF`, `Blazor`
+   - **PHP**: `PHP`, `WordPress`, `Laravel`, `Symfony`, `CodeIgniter`
+   - **Angular**: `Angular`, `AngularJS`
+   - **Mobile**: `Flutter`, `Dart`, `iOS`, `Swift`, `Objective-C`
+   - **Ruby**: `Ruby`, `Rails`, `Ruby on Rails`
+   - **Enterprise**: `Salesforce`, `Apex`, `SAP`, `ABAP`
+   - **QA / Testing**: `QA`, `Quality Assurance`, `Test Engineer`, `Testing`, `SDET`
+   - **Instructional**: `Articulate`, `e-learning`, `elearning`
+5. **Included Core Skills**:
+   - `React`, `Next.js`, `React Native`, `Node.js`, `Express`, `Python`, `FastAPI`, `Flask`, `TypeScript`, `JavaScript`, `SQL`, `MongoDB`, `PostgreSQL`, `Redis`, `AWS`, `GCP`, `RAG`, `Agentic AI`, `LLM orchestration`, `Computer Vision`, `OCR`, `YOLO`, `SAHI`, `Distributed Systems`, `WebSockets`, `ZeroMQ`, `C++`.
+
+---
 
 ### A. Bulk Watcher (All Configured Platforms)
 
@@ -87,21 +123,35 @@ Navigate into `remote-job-watcher/`:
 cd remote-job-watcher
 ```
 
-#### 1. Strict 24-Hour Scan (Recommended for Daily Checks)
+#### 1. Ultra-Fresh 1-Hour Scan
+Filters strictly for jobs posted within the last 1 hour:
+
+```powershell
+python job_watcher.py --freshness 60 --once
+```
+
+#### 2. Ultra-Fresh 2-Hour Scan
+Filters strictly for jobs posted within the last 1–2 hours:
+
+```powershell
+python job_watcher.py --freshness 120 --once
+```
+
+#### 3. Strict 24-Hour Scan (Recommended for Daily Checks)
 Scans all 11 enabled platforms and filters strictly for jobs posted within the last 24 hours:
 
 ```powershell
 python job_watcher.py --freshness 1440 --once
 ```
 
-#### 2. Weekly Catch-up Scan (7-Day Lookback)
+#### 4. Weekly Catch-up Scan (7-Day Lookback)
 Best for discovering remote jobs on boards that publish less frequently (Remote OK, WWR, Jobicy):
 
 ```powershell
 python job_watcher.py --freshness 10080 --once
 ```
 
-#### 3. Continuous Background Watcher
+#### 5. Continuous Background Watcher
 Polls all sources every 15 minutes and emits system alerts when a new match is found:
 
 ```powershell
@@ -109,7 +159,7 @@ python job_watcher.py
 # Press Ctrl + C to stop cleanly (state is automatically saved)
 ```
 
-#### 4. Resetting History (Fresh Scan from Scratch)
+#### 6. Resetting History (Fresh Scan from Scratch)
 Forget previously seen jobs and re-evaluate everything:
 
 ```powershell
@@ -175,11 +225,15 @@ Collected postings are written to multiple accessible formats in real-time:
 
 | File Path | Format | Description |
 |---|---|---|
+| `CONSOLIDATED_JOBS_2H.md` | Markdown | Clickable links for all jobs posted strictly in the **last 1–2 hours**. |
+| `consolidated_jobs_2h.xlsx` | Excel | Styled spreadsheet with clickable URLs for jobs from the **last 1–2 hours**. |
+| `consolidated_jobs_2h.csv` | CSV | Standard CSV dataset of ultra-fresh **1–2 hour jobs**. |
+| `consolidated_jobs_2h.json` | JSON | Machine-readable JSON array of **1–2 hour jobs**. |
 | `CONSOLIDATED_JOBS_24H.md` | Markdown | Clickable links for all jobs posted strictly in the **last 24 hours**. |
 | `consolidated_jobs_24h.xlsx` | Excel | Styled spreadsheet with clickable URLs for jobs from the **last 24 hours**. |
 | `consolidated_jobs_24h.csv` | CSV | Standard CSV dataset of fresh **24-hour jobs**. |
 | `consolidated_jobs_24h.json` | JSON | Machine-readable JSON array of **24-hour jobs**. |
-| `CONSOLIDATED_JOBS.md` | Markdown | Master historical archive of **all deduplicated jobs (239 records)**. |
+| `CONSOLIDATED_JOBS.md` | Markdown | Master historical archive of **all deduplicated eligible jobs (0-2 yrs, zero intern)**. |
 | `consolidated_jobs.xlsx` | Excel | Master historical archive in Excel. |
 | `consolidated_jobs.csv` | CSV | Master historical archive in CSV. |
 | `consolidated_jobs.json` | JSON | Master historical archive in JSON. |
