@@ -72,6 +72,7 @@ def fetch(settings, ctx) -> list[dict]:
         params = {"keywords": settings.linkedin_keywords, "location": settings.location,
                   "f_E": settings.linkedin_experience,
                   "f_TPR": f"r{max(settings.freshness_minutes, 1) * 60}",
+                  "sortBy": "DD",
                   "start": page * PAGE_SIZE}
         html = http_client.get_text(BASE_URL, settings, params=params, headers=_HEADERS, log=ctx.log)
         page_jobs = [j for j in parse_jobs(html) if j["external_id"] not in seen_ids]
@@ -82,20 +83,23 @@ def fetch(settings, ctx) -> list[dict]:
         if page < settings.linkedin_max_pages - 1:
             time.sleep(random.uniform(1, 2))
 
-    # Description (experience, applicants, intern, skills) check for unseen jobs that passed cheap filters
+    # Two-Stage Filtering:
+    # Stage 1: Card-level rejection (instant drop on title: intern, senior, excluded skills, non-tech) - ZERO extra requests
     out, fetches = [], 0
     for job in jobs:
         if ctx.is_seen(job):
             out.append(job)  # pipeline counts it as already seen; no extra request
             continue
-        if filters.title_excluded(job["title"], settings) or filters.company_excluded(job["company"], settings):
-            ctx.mark_seen(job)
-            continue
-        if filters.is_internship(job):
+        if (filters.title_excluded(job["title"], settings) or 
+            filters.company_excluded(job["company"], settings) or 
+            filters.is_internship(job) or 
+            filters.is_excluded_skill(job, settings)):
             ctx.mark_seen(job)
             continue
         if fetches >= settings.max_desc_fetches:
             continue  # deferred to a later cycle (not marked seen), as in the original watcher
+
+        # Stage 2: Fetch detail page ONLY for survivors
         fetches += 1
         try:
             desc = http_client.get_text(job["url"], settings, headers=_HEADERS, log=ctx.log)
@@ -103,7 +107,7 @@ def fetch(settings, ctx) -> list[dict]:
             desc = ""
 
         if desc:
-            # Check applicant count
+            # Check applicant count (< 100 apps)
             app_cnt, app_disp = parse_applicants(desc)
             if app_cnt is not None:
                 job["applicants"] = app_cnt
@@ -123,11 +127,11 @@ def fetch(settings, ctx) -> list[dict]:
                 ctx.mark_seen(job)
                 continue
 
-            # Check experience requirement
-            if description_requires_more_experience(desc, settings.max_experience_years):
+            # Check experience requirement with junior override
+            if not filters.is_experience_valid(desc):
                 ctx.mark_seen(job)
                 continue
 
         out.append(job)
-        time.sleep(random.uniform(*settings.desc_fetch_delay))
+        time.sleep(random.uniform(2.0, 5.0))  # 2-5s randomized delay between detail fetches
     return out

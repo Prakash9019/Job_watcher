@@ -110,6 +110,8 @@ class LinkedIn(Scraper):
                     if scraper_input.linkedin_company_ids
                     else None
                 ),
+                "sortBy": "DD",
+                "f_E": "2",  # 2=Entry level
             }
             if seconds_old is not None:
                 params["f_TPR"] = f"r{seconds_old}"

@@ -114,13 +114,17 @@ SERVER_FILTERED_SOURCES = {"linkedin", "indeed", "glassdoor", "googlejobs", "nau
 LOCATION_CHECKED_SOURCES = {"remoteok", "remotive", "himalayas", "jobicy", "weworkremotely",
                             "ycombinator", "hackernews", "greenhouse", "lever"}
 
+# Sources split into High-Velocity Sniping (Fast Tier) and Background (Slow Tier)
+FAST_TIER_SOURCES = ["linkedin", "naukri", "indeed", "greenhouse", "lever"]
+SLOW_TIER_SOURCES = ["himalayas", "remoteok", "remotive", "wwr", "jobicy", "yc", "hn"]
+
 ENABLED_SOURCES = {
-    "linkedin": True, "indeed": True, "glassdoor": False, "google": False, "naukri": False,
+    "linkedin": True, "naukri": True, "indeed": True, "greenhouse": True, "lever": True,
     "remoteok": True, "remotive": True, "himalayas": True, "jobicy": True, "wwr": True,
     "yc": True, "hn": True,
-    "greenhouse": True, "lever": True,
+    "glassdoor": False, "google": False,
 }
-STATE_FILE = BASE_DIR / "state" / "seen_jobs.json"
+STATE_FILE = BASE_DIR.parent / "data" / "seen_jobs.json"
 LOG_FILE = BASE_DIR / "logs" / "new_jobs.log"
 COMPANY_BOARDS_FILE = BASE_DIR / "config" / "company_boards.json"
 NOTIFY = True
@@ -159,6 +163,7 @@ class Settings:
     desc_fetch_delay: tuple = DESC_FETCH_DELAY_RANGE
     max_experience_years: int = MAX_EXPERIENCE_YEARS
     max_applicants: int = MAX_APPLICANTS
+    tier: str = "fast"
     jobspy_terms: list = field(default_factory=lambda: list(JOBSPY_SEARCH_TERMS))
     jobspy_results: int = JOBSPY_RESULTS_WANTED
     server_filtered: set = field(default_factory=lambda: set(SERVER_FILTERED_SOURCES))
@@ -178,7 +183,7 @@ class Settings:
 
 _ENV_KEYS = {"FRESHNESS_MINUTES", "POLL_INTERVAL_SECONDS", "LOCATION", "STRICT_FRESHNESS",
              "PRINT_UNKNOWN_DATE", "NOTIFY", "SOURCES", "KEYWORDS", "MIN_MATCH_SCORE",
-             "MAX_APPLICANTS", "MAX_EXPERIENCE_YEARS"}
+             "MAX_APPLICANTS", "MAX_EXPERIENCE_YEARS", "TIER"}
 
 
 def _bool(v: str) -> bool:
@@ -230,6 +235,12 @@ def load_settings(env: dict | None = None) -> Settings:
     if "MIN_MATCH_SCORE" in env: s.min_match_score = int(env["MIN_MATCH_SCORE"])
     if "MAX_APPLICANTS" in env: s.max_applicants = int(env["MAX_APPLICANTS"])
     if "MAX_EXPERIENCE_YEARS" in env: s.max_experience_years = int(env["MAX_EXPERIENCE_YEARS"])
+    if "TIER" in env:
+        s.tier = env["TIER"].strip().lower()
+        if s.tier == "fast":
+            s.enabled = {k: (k in FAST_TIER_SOURCES) for k in s.enabled}
+        elif s.tier == "slow":
+            s.enabled = {k: (k in SLOW_TIER_SOURCES) for k in s.enabled}
     if "KEYWORDS" in env: s.keywords = [k.strip() for k in env["KEYWORDS"].split(",") if k.strip()]
     if "SOURCES" in env:
         wanted = {k.strip().lower() for k in env["SOURCES"].split(",") if k.strip()}

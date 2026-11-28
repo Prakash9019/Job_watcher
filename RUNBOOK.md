@@ -26,20 +26,22 @@ To work inside the activated virtual environment in PowerShell:
 You do **not** even need to activate the environment or switch directories. You can run any watcher or dashboard directly from the project root (`C:\Users\HI\Job_watcher`):
 
 ```powershell
-# 1. Launch Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
+# 1. Ultra-Fresh Sniping (< 1 Hour, < 100 Applicants, Zero Internships, No .NET/C#)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --max-applicants 100
+
+# 2. 30-Minute Ultra-Sniping with < 50 Applicants
+& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 30 --max-applicants 50
+
+# 3. Launch Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
 
-# 2. Ultra-Fresh Scans (Jobs posted in the last 1 or 2 hours, < 100 applications)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 60 --once   # Past 1 Hour
-& ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 120 --once  # Past 2 Hours
-
-# 3. Run LinkedIn Hub Scanner (Hyderabad, Bangalore, Chennai, Kerala <= 2 Yrs, < 100 Apps)
+# 4. Run LinkedIn Hub Scanner (Hyderabad, Bangalore, Chennai, Kerala <= 2 Yrs, < 100 Apps)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\linkedin_job_watcher.py --hours 2 --once
 
-# 4. Run Bulk Remote Watcher (24-Hour Scan across all platforms)
+# 5. Run Bulk Remote Watcher (24-Hour Scan across all platforms)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" remote-job-watcher\job_watcher.py --freshness 1440 --once
 
-# 5. Consolidate and deduplicate job files manually
+# 6. Consolidate and deduplicate job files manually
 & ".\remote-job-watcher\.venv\Scripts\python.exe" consolidate_jobs.py
 ```
 
@@ -81,7 +83,48 @@ Open your browser and navigate to:
 
 ---
 
-## 2. Freshness Range Documentation & CLI Execution Guide
+## 2. Ultra-Fresh Sniping Runner (`snipe.py`)
+
+`snipe.py` is the single-command entrypoint designed for **ultra-fresh (< 1–2 hours)** and **low competition (< 100 applicants)** job discovery with zero paid API keys.
+
+### Architecture Highlights
+
+1. **Two-Tier Source Separation**:
+   - **Fast Tier (Sniping on 30–60 min loops)**: LinkedIn, Naukri, Indeed, Greenhouse, Lever. Supports real-time Date Descending (`sortBy=DD`) and native 1-hour time filters (`f_TPR=r3600`, `hours_old=1`).
+   - **Slow Tier (Background on 6–12 hr loops)**: Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN. Low posting frequency, reserved for broader checks.
+2. **Two-Stage Deterministic Filtering**:
+   - **Stage 1 (Card Level - 0 Network Requests)**: Instantly drops titles matching internships (`intern`, `trainee`, `apprentice`, `campus`), seniority (`senior`, `lead`, `principal`, `staff`, `manager`), or excluded stacks (`.net`, `c#`, `php`, `angular`, `flutter`, `salesforce`, `sap`, `qa`).
+   - **Stage 2 (Detail Level)**: Evaluates description using deterministic regex (`SENIOR_EXP_PATTERN` & `JUNIOR_OVERRIDE_PATTERN`) to reject 3+ YoE while safely passing 0–2 YoE ranges. Parses live applicant counts to reject `>= 100 applicants`.
+3. **Unified State Cache (`data/seen_jobs.json`)**:
+   - Prevents duplicate alerts across repeated runs. Legacy LinkedIn IDs and remote job URLs are automatically imported.
+
+### Sniping Commands
+
+```powershell
+# Standard 1-Hour Snipe (< 100 Applicants, Fast Tier)
+python snipe.py --minutes 60 --max-applicants 100
+
+# 30-Minute Ultra-Sniping (< 50 Applicants)
+python snipe.py --minutes 30 --max-applicants 50
+
+# Continuous 30-Minute Polling Loop
+python snipe.py --minutes 60 --max-applicants 100 --loop --interval 1800
+
+# Run specific sources only
+python snipe.py --sources linkedin,naukri --minutes 60
+
+# Run all tiers (fast + slow)
+python snipe.py --tier all --minutes 120
+```
+
+### Outputs
+- **Terminal Display**: Prints an immediate clickable table directly in stdout:
+  `Company | Role | Location | Posted | Applicants | Apply Link`
+- **Markdown Report (`CONSOLIDATED_JOBS_1H.md`)**: Automatically writes/updates formatted markdown with direct Markdown links.
+
+---
+
+## 3. Freshness Range Documentation & CLI Execution Guide
 
 You can run scans with strict freshness windows and applicant thresholds depending on how recently you want jobs posted.
 
@@ -305,7 +348,7 @@ In `remote-job-watcher/config.py`:
 - **Naukri**: Enforces Cloudflare 406 CAPTCHA on automated requests.
 - **Glassdoor**: Returns HTTP 400 location parsing errors for regions outside the US without paid proxies.
 - **Google Jobs**: Google changed its asynchronous SERP callback format.
-- *These are safely disabled in `config.py` (`"glassdoor": False, "google": False, "naukri": False`) so they do not slow down your active watchers.*
+- *Glassdoor and Google are disabled in `config.py` (`"glassdoor": False, "google": False`) so they do not slow down your active watchers. Naukri is enabled and supported in Fast Tier.*
 
 ### Rate Limiting / 429 Client Errors
 - LinkedIn guest searches occasionally receive HTTP 429 when polling rapidly. The watcher includes automated exponential backoff (`retrying in 3s...`) and continues gracefully without crashing.
@@ -330,7 +373,7 @@ python -m pytest
 
 Expected output:
 ```
-============================== 67 passed in ~5s ==============================
+============================== 71 passed in ~13s ==============================
 ```
 - `tests/test_dashboard.py`: Verifies Flask endpoints, `/api/jobs`, and sync locking.
 - `remote-job-watcher/tests/test_watcher.py`: Verifies URL normalization, filters, and scoring.

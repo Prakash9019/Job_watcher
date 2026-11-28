@@ -88,41 +88,50 @@ def is_excluded_skill(job: dict, settings) -> bool:
     return False
 
 
+# Rejects "3+ years", "4-6 years", "minimum 3 yrs", "at least 5 years"
+SENIOR_EXP_PATTERN = re.compile(
+    r"(?:minimum|at least|min\.?|over|more than)?\s*\b([3-9]|1[0-5])\s*(?:\+|plus|\s*-\s*\d+)?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+
+# Catches explicit 0-2 / 1-2 year ranges so they aren't falsely flagged
+JUNIOR_OVERRIDE_PATTERN = re.compile(
+    r"\b[0-2]\s*(?:to|-|–)\s*2\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_experience_valid(description: str) -> bool:
+    """Deterministic regex check for description: True if suitable for 0-2 yrs, False if requires 3+ yrs."""
+    if not description:
+        return True
+    if SENIOR_EXP_PATTERN.search(description) and not JUNIOR_OVERRIDE_PATTERN.search(description):
+        return False
+    return True
+
+
 def description_requires_more_experience(text: str, max_years: int = 2) -> bool:
     """Check if the description explicitly requires > max_years (e.g. 3+, 4+, 5+ years)."""
     if not text or not isinstance(text, str):
         return False
-    t = text.lower()
-    patterns = [
-        r"(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)(?:\s+of)?\s+(?:relevant\s+|work\s+|professional\s+)?(?:experience|exp)?",
-        r"(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)",
-        r"(?:minimum|min|at least)\s*(?:of)?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)",
-        r"(?:experience|exp)\s*(?::|of|-)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)",
-    ]
-    found = []
-    for pat in patterns:
-        for m in re.finditer(pat, t):
-            try:
-                found.append(float(m.group(1)))
-            except ValueError:
-                pass
-    if found and min(found) > max_years:
-        return True
-    return False
+    return not is_experience_valid(text)
 
 
 def applicant_count_exceeded(job: dict, settings) -> bool:
-    """Reject postings that have exceeded the user's application threshold (> 100 applications)."""
+    """Reject postings that have exceeded the user's application threshold (>= 100 applications)."""
     if not settings.max_applicants:
         return False
     app_count = job.get("applicants")
     if app_count is not None and isinstance(app_count, (int, float)):
-        return app_count > settings.max_applicants
+        return app_count >= settings.max_applicants
     
     desc = str(job.get("description", "")).lower()
     if desc:
         m_over = re.search(r"over\s+(\d+)\s+applicants?", desc)
         if m_over and int(m_over.group(1)) >= settings.max_applicants:
+            return True
+        m_num = re.search(r"(\d+)\s+applicants?", desc)
+        if m_num and int(m_num.group(1)) >= settings.max_applicants:
             return True
     return False
 

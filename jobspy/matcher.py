@@ -39,6 +39,28 @@ def parse_experience_required(text: str) -> Optional[int]:
     return None
 
 
+# Rejects "3+ years", "4-6 years", "minimum 3 yrs", "at least 5 years"
+SENIOR_EXP_PATTERN = re.compile(
+    r"(?:minimum|at least|min\.?|over|more than)?\s*\b([3-9]|1[0-5])\s*(?:\+|plus|\s*-\s*\d+)?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+
+# Catches explicit 0-2 / 1-2 year ranges so they aren't falsely flagged
+JUNIOR_OVERRIDE_PATTERN = re.compile(
+    r"\b[0-2]\s*(?:to|-|–)\s*2\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_experience_valid(description: str) -> bool:
+    """Deterministic regex check for description: True if suitable for 0-2 yrs, False if requires 3+ yrs."""
+    if not description:
+        return True
+    if SENIOR_EXP_PATTERN.search(description) and not JUNIOR_OVERRIDE_PATTERN.search(description):
+        return False
+    return True
+
+
 def _check_pattern(kw: str, text: str) -> bool:
     """Matches keyword respecting special characters like C#, .NET, C++."""
     kw_clean = kw.lower().strip()
@@ -135,6 +157,16 @@ def evaluate_job_match(job_dict: Dict[str, Any], candidate_resume: Dict[str, Any
             "matched_skills": [],
             "missing_skills": [],
             "reasons": [f"Requires {req_exp}+ years of experience; candidate maximum is {candidate_exp} years."]
+        }
+
+    if not is_experience_valid(full_text):
+        return {
+            "match_score": 0,
+            "match_status": "EXPERIENCE_TOO_HIGH",
+            "experience_match": False,
+            "matched_skills": [],
+            "missing_skills": [],
+            "reasons": ["Requires 3+ years of experience (senior experience pattern matched)."]
         }
 
     # 5. SENIORITY / TITLE EXCLUSION

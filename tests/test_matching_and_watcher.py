@@ -91,3 +91,91 @@ def test_deduplication_and_persistence():
     finally:
         if os.path.exists(test_db):
             os.remove(test_db)
+
+
+def test_snipe_evaluate_job_filters():
+    import snipe
+    from config import load_settings
+    from models import make_job
+
+    settings = load_settings().with_(freshness_minutes=60, max_applicants=100)
+
+    # 1. Valid junior job
+    valid_job = make_job(
+        source="LinkedIn",
+        title="Software Engineer - Python & React",
+        company="FastTech",
+        url="https://example.com/job/valid-1",
+        description="Looking for 1-2 years experience with Python, React, FastAPI. Under 100 applicants.",
+        posted="30 minutes ago",
+        applicants=24,
+    )
+    passed, reason, _ = snipe.evaluate_job(valid_job, settings)
+    assert passed is True
+    assert reason == "Passed"
+
+    # 2. Too many applicants (>= 100)
+    high_app_job = make_job(
+        source="LinkedIn",
+        title="Software Engineer - Python & React",
+        company="FastTech",
+        url="https://example.com/job/high-apps",
+        description="Looking for 1-2 years experience with Python, React. 150 applicants.",
+        posted="30 minutes ago",
+        applicants=150,
+    )
+    passed, reason, _ = snipe.evaluate_job(high_app_job, settings)
+    assert passed is False
+    assert "Applicant count exceeded" in reason
+
+    # 3. Excluded technology (.NET)
+    dotnet_job = make_job(
+        source="LinkedIn",
+        title="Software Engineer (.NET / C#)",
+        company="LegacyCorp",
+        url="https://example.com/job/dotnet-1",
+        description="C# .NET developer needed with 1 year experience.",
+        posted="30 minutes ago",
+        applicants=10,
+    )
+    passed, reason, _ = snipe.evaluate_job(dotnet_job, settings)
+    assert passed is False
+    assert "Excluded technology" in reason or "Excluded title" in reason
+
+    # 4. Internship excluded
+    intern_job = make_job(
+        source="LinkedIn",
+        title="Software Engineer Intern",
+        company="StartupX",
+        url="https://example.com/job/intern-1",
+        description="Summer internship position with stipend.",
+        posted="10 minutes ago",
+        applicants=15,
+    )
+    passed, reason, _ = snipe.evaluate_job(intern_job, settings)
+    assert passed is False
+    assert "Internship" in reason
+
+    # 5. Senior 5+ years experience
+    senior_job = make_job(
+        source="LinkedIn",
+        title="Software Engineer",
+        company="ScaleUp",
+        url="https://example.com/job/senior-1",
+        description="Requires at least 5+ years of production experience in distributed backend systems.",
+        posted="15 minutes ago",
+        applicants=20,
+    )
+    passed, reason, _ = snipe.evaluate_job(senior_job, settings)
+    assert passed is False
+    assert "Requires 3+ years" in reason or "EXPERIENCE_TOO_HIGH" in reason
+
+
+def test_snipe_cli_args():
+    import snipe
+    parser = snipe.build_parser()
+    args = parser.parse_args(["--minutes", "30", "--max-applicants", "50", "--tier", "fast", "--output", "TEST_REPORT.md"])
+    assert args.minutes == 30
+    assert args.max_applicants == 50
+    assert args.tier == "fast"
+    assert args.output == "TEST_REPORT.md"
