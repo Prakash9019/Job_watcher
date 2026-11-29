@@ -37,7 +37,7 @@ def parse_jobs(html: str) -> list[dict]:
         posted = _first(r'<time[^>]*datetime="([^"]+)"', chunk) or None
         relative_age = _first(r'<time[^>]*>(.*?)</time>', chunk)
         if relative_age and re.search(
-            r"\\b(?:just now|today|yesterday|\\d+\\s*(?:minute|hour|day|week)s?\\s+ago)\\b",
+            r"\b(?:just now|today|yesterday|\d+\s*(?:minute|hour|day|week)s?\s+ago)\b",
             relative_age,
             re.IGNORECASE,
         ):
