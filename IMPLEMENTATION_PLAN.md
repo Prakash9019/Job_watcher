@@ -195,6 +195,7 @@ flowchart TD
 - The first preset uses a strict applicant cap of fewer than 30; the second uses fewer than 100 applicants. These are two alternative sync presets, not a result-count truncation.
 - The two presets share unified state and deduplication to avoid re-announcing jobs when the broader 2-hour preset runs after the 1-hour preset.
 - LinkedIn guest pagination/detail caps were raised from 3 pages / 15 descriptions to 8 pages / 30 descriptions. The adapter now prefers LinkedIn's relative age label over its date-only attribute; date-only timestamps are not accepted for 60m/120m presets. The randomized per-detail delay is retained to reduce burst traffic.
+- `company_boards.json` is deliberately git-ignored; the tracked example contains placeholders only. Greenhouse, Lever and Ashby return no jobs when this local file has no board IDs. Their adapters and dashboard now log/mark that state as not configured rather than a source failure.
 - Search result volume is still bounded by provider APIs, query breadth, page caps and rate limits; the dashboard surfaces source counts and failures rather than promising parity with LinkedIn's signed-in Jobs UI.
 
 ## 8. Phase 2 Improvement Backlog
