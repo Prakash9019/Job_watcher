@@ -521,11 +521,13 @@ def test_state_store_backfills_missing_publication_metadata(tmp_path):
     st.mark_seen(j)
     st.records["remoteok:id:99"].pop("posted_at", None)
     st.records["remoteok:id:99"].pop("location", None)
+    st.records["remoteok:id:99"]["date_status"] = "unknown"
     st.mark_seen(j)
 
     rec = st.records["remoteok:id:99"]
     assert rec["posted_at"] == j["posted_at"]
     assert rec["location"] == "India"
+    assert rec["date_status"] == j["date_status"]
 
 
 def test_date_only_postings_are_unknown_for_sniper_windows(settings):
