@@ -217,11 +217,16 @@ class StateStore:
             "job_url": job["url"],
             "title": job["title"],
             "company": job["company"],
+            "location": job.get("location", ""),
+            "posted_at": job.get("posted_at"),
+            "posted_at_display": job.get("posted_at_display", ""),
+            "is_remote": job.get("is_remote"),
             "first_seen_at": now,
             "last_seen_at": now,
             "match_score": job.get("match_score"),
             "applicants": job.get("applicants"),
             "applicants_display": job.get("applicants_display", ""),
+            "tags": job.get("tags", []),
             "ct_hash": ct_hash,
         }
         self._similar.setdefault((job["title"].lower(), job["company"].lower()), job["source"])
