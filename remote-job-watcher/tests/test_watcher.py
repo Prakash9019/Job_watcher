@@ -536,3 +536,17 @@ def test_date_only_postings_are_unknown_for_sniper_windows(settings):
     assert freshness(date_only_job, settings, NOW) == "unknown"
     settings.freshness_minutes = 1440
     assert freshness(date_only_job, settings, NOW) == "fresh"
+
+
+def test_company_sources_report_missing_configuration(settings):
+    from sources import Context
+
+    settings.company_boards_file = settings.state_file.parent / "missing-company-boards.json"
+    logs = []
+    ctx = Context(log=logs.append)
+    assert greenhouse_source.fetch(settings, ctx) == []
+    assert lever_source.fetch(settings, ctx) == []
+    assert ashby_source.fetch(settings, ctx) == []
+    assert any("Greenhouse is not configured" in line for line in logs)
+    assert any("Lever is not configured" in line for line in logs)
+    assert any("Ashby is not configured" in line for line in logs)
