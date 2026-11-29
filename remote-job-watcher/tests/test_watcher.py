@@ -489,3 +489,23 @@ def test_lever_site_failure_isolated_by_watcher(settings, capsys):
     fetchers = fetchers_for({"lever": requests.HTTPError("503"), "remoteok": [job(posted=ago(minutes=1))]})
     s = run(settings, fetchers)
     assert s["failed"] == ["lever"] and s["new"] == 1               # watcher keeps other sources running
+
+
+def test_state_store_preserves_posted_metadata_for_consolidation(tmp_path):
+    path = tmp_path / "state" / "seen_jobs.json"
+    st = StateStore(path)
+    j = job(title="Python Developer", company="Acme", location="India",
+            posted=ago(minutes=17), external_id=42)
+    j["posted_at_display"] = "17 minutes ago"
+    j["applicants"] = 12
+    j["applicants_display"] = "12 applicants"
+    j["tags"] = ["Python", "Backend"]
+    st.mark_seen(j)
+    st.save()
+
+    rec = json.loads(path.read_text(encoding="utf-8"))["remoteok:id:42"]
+    assert rec["posted_at"] == j["posted_at"]
+    assert rec["posted_at_display"] == "17 minutes ago"
+    assert rec["location"] == "India"
+    assert rec["applicants"] == 12
+    assert rec["tags"] == ["Python", "Backend"]
