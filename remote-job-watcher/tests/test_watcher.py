@@ -550,3 +550,77 @@ def test_company_sources_report_missing_configuration(settings):
     assert any("Greenhouse is not configured" in line for line in logs)
     assert any("Lever is not configured" in line for line in logs)
     assert any("Ashby is not configured" in line for line in logs)
+
+
+def test_hn_fetch_paginates_all_current_thread_pages(settings):
+    from sources import Context
+
+    first_page = {
+        "nbHits": 101,
+        "nbPages": 2,
+        "hits": [
+            {
+                "objectID": "root-post",
+                "parent_id": 777,
+                "created_at_i": 1790000000,
+                "comment_text": "Acme | Backend Engineer | Remote (India) | Full-time",
+            }
+        ] + [
+            {
+                "objectID": f"reply-{n}",
+                "parent_id": 777,
+                "created_at_i": 1790000000,
+                "comment_text": "This is a reply, not a job card",
+            }
+            for n in range(99)
+        ],
+    }
+    second_page = {
+        "nbHits": 101,
+        "nbPages": 2,
+        "hits": [{
+            "objectID": "later-post",
+            "parent_id": 777,
+            "created_at_i": 1790000300,
+            "comment_text": "Beta | Python Engineer | India | Full-time",
+        }],
+    }
+    calls = []
+
+    def fake_get_json(url, settings_arg, **kwargs):
+        calls.append(kwargs["params"])
+        return first_page if kwargs["params"]["page"] == 0 else second_page
+
+    ctx = Context(state=None, log=lambda _: None)
+    with mock.patch("sources.hn_source.find_thread_id", return_value=777), \\
+         mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
+        jobs = hn_source.fetch(settings, ctx)
+
+    assert len(calls) == 2
+    assert [job["external_id"] for job in jobs] == ["root-post", "later-post"]
+    assert all(job["posted_at"] is not None for job in jobs)
+
+
+def test_hn_fetch_stops_at_algolia_page_cap(settings):
+    from sources import Context
+
+    calls = []
+
+    def fake_get_json(url, settings_arg, **kwargs):
+        calls.append(kwargs["params"]["page"])
+        return {"nbHits": 2000, "nbPages": 20, "hits": [
+            {
+                "objectID": f"job-{kwargs['params']['page']}",
+                "parent_id": 777,
+                "created_at_i": 1790000000,
+                "comment_text": f"Company {kwargs['params']['page']} | Backend Engineer | India",
+            }
+        ] * 100}
+
+    ctx = Context(state=None, log=lambda _: None)
+    with mock.patch("sources.hn_source.find_thread_id", return_value=777), \\
+         mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
+        jobs = hn_source.fetch(settings, ctx)
+
+    assert calls == list(range(hn_source.MAX_PAGES))
+    assert len(jobs) == hn_source.MAX_PAGES
