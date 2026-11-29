@@ -371,6 +371,9 @@ def main():
         tier=args.tier,
         min_match_score=args.min_score,
         strict_freshness=True,
+        # The manual all-source preset must not inherit a legacy TIER=fast
+        # environment variable. Source enablement comes from config flags.
+        enabled=dict(config.ENABLED_SOURCES) if not args.sources and args.tier == "all" else settings.enabled,
     )
 
     reg = registry()
