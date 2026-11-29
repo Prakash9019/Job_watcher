@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--minutes", "-m", type=int, default=60, help="Exact publication-age window in minutes applied to every enabled source")
     p.add_argument("--ats-hours", type=int, default=None, help="Deprecated compatibility option; all sources use --minutes")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
-    p.add_argument("--tier", "-t", choices=["fast", "slow", "all"], default="all", help="Compatibility selector; dashboard always uses all enabled sources")
+    p.add_argument("--tier", "-t", choices=["all"], default="all", help="All enabled, registered sources are always scanned")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
     p.add_argument("--output", "-o", default="CONSOLIDATED_JOBS_1H.md", help="Markdown output report path")
     p.add_argument("--min-score", type=int, default=30, help="Minimum relevance score")
@@ -70,14 +70,8 @@ def get_active_sources(args, settings) -> list[str]:
             print(f"Warning: Unknown sources ignored: {', '.join(invalid)}")
         return valid
 
-    if args.tier == "fast":
-        names = config.FAST_TIER_SOURCES
-    elif args.tier == "slow":
-        names = config.SLOW_TIER_SOURCES
-    else:
-        names = ALL_SOURCE_NAMES
-
-    return [s for s in names if settings.enabled.get(s, True) and s in reg]
+    # No fast/slow split: every enabled adapter is queried in each freshness run.
+    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, True) and s in reg]
 
 
 STAGE_2_CATEGORIES = ["Freshness", "Location", "Experience", "Skills", "Applicants", "Score"]
