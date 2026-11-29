@@ -617,8 +617,7 @@ def test_hn_fetch_stops_at_algolia_page_cap(settings):
         ] * 100}
 
     ctx = Context(state=None, log=lambda _: None)
-    with mock.patch("sources.hn_source.find_thread_id", return_value=777), \\
-         mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
+    with mock.patch("sources.hn_source.find_thread_id", return_value=777), mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
         jobs = hn_source.fetch(settings, ctx)
 
     assert calls == list(range(hn_source.MAX_PAGES))
