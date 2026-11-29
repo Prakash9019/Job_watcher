@@ -16,7 +16,7 @@ def test_dashboard_home(client):
     response = client.get("/")
     assert response.status_code == 200
     assert b"Job Watcher" in response.data
-    assert b"Fetch &lt; 1h / &lt; 30 results" in response.data
+    assert b"Fetch &lt; 1h / &lt; 30 apps" in response.data
     assert b"Fetch &lt; 2h" in response.data
     assert b"Last 24 Hours" in response.data
     assert b"Last 3" in response.data
