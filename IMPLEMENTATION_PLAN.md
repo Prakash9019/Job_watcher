@@ -251,7 +251,7 @@ flowchart TD
 - Tests for one source failing while every other source continues.
 - Dashboard API tests for both modes, invalid modes, no overlapping runs, and all enabled sources passed to the worker.
 - End-to-end mocked sync verifies the frontend mode -> API -> CLI -> adapter -> filter -> state -> consolidated view.
-- Add GitHub Actions workflow for Python test suite and syntax checks; require green checks before merge.
+- Added `.github/workflows/tests.yml` to run Python compilation and the full pytest suite for pushes and pull requests. A green check is required before declaring Done.
 - Run all tests in the repository's pinned Python environment before declaring completion.
 
 ### 7.6 Definition of Done
