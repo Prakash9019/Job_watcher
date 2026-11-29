@@ -688,3 +688,10 @@ def test_himalayas_fetch_paginates_and_deduplicates(settings):
     assert calls == [0, 20]
     assert len(jobs) == 21
     assert len({job["url"] for job in jobs}) == 21
+
+
+def test_legacy_tier_env_is_ignored():
+    # Old TIER=fast/slow entries must not exclude registered adapters anymore.
+    settings = config.load_settings({"TIER": "slow"})
+    assert settings.enabled == config.ENABLED_SOURCES
+    assert settings.tier == "all"
