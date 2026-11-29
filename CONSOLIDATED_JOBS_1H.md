@@ -1,14 +1,23 @@
-# 🎯 Sniper Job Report (< 60m / < 100 Apps)
+# 🎯 Sniper Job Report (< 60m / < 30 Apps)
 
-**Generated:** 2026-11-29 03:51 UTC  
+**Generated:** 2026-11-29 10:29 UTC  
 **Window:** Last 60 minutes  
-**Applicant Cap:** < 100 applicants  
+**Applicant Cap:** < 30 applicants  
 **Candidate Experience:** 0–2 Years (Strictly no 3+ YoE / Senior / Staff / Lead)  
 **Internships:** Strictly Zero (All internships & trainees excluded)  
 **Excluded Tech:** .NET, C#, PHP, Angular, Flutter, Ruby, Salesforce, SAP, QA  
-**Tier:** FAST  
-**New Matches Found:** 0  
+**Sources:** ALL enabled adapters  
+**New Matches Found:** 3  
 
 ---
 
-No brand-new matches found in the last 60 minutes matching your criteria. Will check again on the next run.
+| # | Company | Role | Location | Source | Posted | Applicants | Score | Direct Link |
+|---|---|---|---|---|---|---|---|---|
+| 1 | **Express agro exports** | Hiring - Founding Full-Stack &amp; Platform Support Engineer | India | LinkedIn | 17 minutes ago | <25 applicants | 115 | [Apply Now](https://www.linkedin.com/jobs/view/4496062849) |
+| 2 | **Softkode Technologies** | AIML Adv Data Scientist | Mumbai, Maharashtra, India | LinkedIn | 32 minutes ago | <25 applicants | 65 | [Apply Now](https://www.linkedin.com/jobs/view/4494205494) |
+| 3 | **Version 1** | Oracle Cloud Technical Consultant ( Mid Level ) | Bengaluru, Karnataka, India | LinkedIn | 10 minutes ago | <25 applicants | 65 | [Apply Now](https://www.linkedin.com/jobs/view/4477398836) |
+
+### 💡 Sniping Tips
+- Being within the **first 25-100 applicants** increases recruiter review rate by 4x.
+- Tailor your intro to match Python / React / Node.js backend & frontend highlights.
+- Check company career pages via Greenhouse and Lever directly for zero-friction application.

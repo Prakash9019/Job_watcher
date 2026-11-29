@@ -77,6 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--once", action="store_true", help="Run one scan cycle and exit (no continuous loop)")
     p.add_argument("--min-score", type=int, default=30, help="Minimum relevance score")
     p.add_argument("--output", "-o", default="LIVE_JOBS_FEED.md", help="Markdown output feed file")
+    p.add_argument("--allow-unknown-dates", action="store_true", help="Allow postings where the date is unverified or missing")
     p.add_argument("--reset-state", action="store_true", help="Clear seen jobs cache before running")
     return p
 
@@ -269,7 +270,7 @@ def main():
         freshness_minutes=freshness_minutes,
         max_applicants=args.max_applicants,
         min_match_score=args.min_score,
-        strict_freshness=False,  # Allow jobs with estimated recent dates
+        strict_freshness=not args.allow_unknown_dates,  # Strictly reject old and unverified dates by default
     )
 
     reg = registry()

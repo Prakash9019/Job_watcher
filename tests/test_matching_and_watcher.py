@@ -316,3 +316,43 @@ def test_consolidator_keeps_date_only_jobs_out_of_recent_views():
     }
     assert consolidate_jobs.parse_job_timestamp(date_only) == 0.0
     assert consolidate_jobs.parse_job_timestamp(exact_time) > 0.0
+
+
+def test_freshness_rejects_past_calendar_dates():
+    import filters
+    from config import load_settings
+    from datetime import datetime, timezone
+    from models import make_job
+
+    settings = load_settings().with_(freshness_minutes=120, strict_freshness=True)
+    now = datetime(2026, 11, 29, 16, 0, tzinfo=timezone.utc)
+
+    # Job posted on 2026-10-09 (over 50 days old) must return "old", NEVER "unknown" or "fresh"
+    old_job = make_job("Indeed", "Software Engineer", "Aptiv", "https://in.indeed.com/viewjob?jk=123", posted="2026-10-09")
+    assert filters.freshness(old_job, settings, now) == "old"
+    assert filters.evaluate(old_job, settings, now) == "old"
+
+
+def test_forward_deployed_engineer_role_recognized():
+    from jobspy.matcher import evaluate_job_match
+    job_fde = {
+        "title": "Forward Deployed Engineer",
+        "description": "Looking for a Forward Deployed Engineer with Python, React, and FastAPI experience to work on customer deployments. 1-2 years experience required."
+    }
+    res = evaluate_job_match(job_fde)
+    assert res["match_status"] == "MATCH"
+    assert res["experience_match"] is True
+    assert res["match_score"] >= 60
+
+
+def test_aiml_engineer_role_recognized():
+    from jobspy.matcher import evaluate_job_match
+    job_aiml = {
+        "title": "AI/ML Engineer - Python & LLMs",
+        "description": "Seeking an AI/ML Engineer with experience in Python, PyTorch, LangChain, RAG, and LLM orchestration. 1 year experience."
+    }
+    res = evaluate_job_match(job_aiml)
+    assert res["match_status"] == "MATCH"
+    assert res["experience_match"] is True
+    assert res["match_score"] >= 60
+

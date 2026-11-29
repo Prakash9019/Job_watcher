@@ -12,7 +12,8 @@ CANDIDATE_RESUME: Dict = {
         "React", "React.js", "Next.js", "React Native", "Expo", "Node.js", "Express", "Python", "FastAPI", "Flask",
         "TypeScript", "JavaScript", "SQL", "MongoDB", "PostgreSQL", "Redis", "AWS", "GCP",
         "RAG", "Agentic AI", "LLM orchestration", "Computer Vision", "OCR", "YOLO", "SAHI", "OpenCV", "VLMs",
-        "Distributed Systems", "WebSockets", "MAVLink", "WebRTC", "GStreamer", "ZeroMQ", "C++", "TailwindCSS"
+        "Distributed Systems", "WebSockets", "MAVLink", "WebRTC", "GStreamer", "ZeroMQ", "C++", "TailwindCSS",
+        "Forward Deployed", "AI/ML", "Machine Learning", "Deep Learning"
     ],
     "excluded_skills": [
         ".net", "dotnet", "asp.net", "c#", "c sharp", "csharp", "c-sharp", "vb.net", "wpf", "wcf", "blazor",
@@ -35,7 +36,9 @@ CANDIDATE_RESUME: Dict = {
     ],
     "target_roles": [
         "Software Engineer", "Full Stack Engineer", "Backend Engineer",
-        "Platform Engineer", "AI/ML Engineer", "Applied AI Engineer",
+        "Platform Engineer", "AI/ML Engineer", "Applied AI Engineer", "AI Engineer",
+        "Machine Learning Engineer", "ML Engineer", "Applied ML Engineer",
+        "Forward Deployed Engineer", "Forward Deployed Software Engineer",
         "Python Engineer", "Node.js Engineer", "React Developer", "Full Stack Developer", "Backend Developer"
     ]
 }

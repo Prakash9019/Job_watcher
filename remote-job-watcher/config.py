@@ -16,7 +16,9 @@ KEYWORDS = [
     "frontend developer", "frontend engineer", "front-end developer", "front-end engineer", "front-end",
     "full stack developer", "full stack engineer", "full-stack developer", "full-stack engineer", "fullstack", "full-stack",
     "software engineer", "software developer", "web developer",
-    "ai engineer", "machine learning engineer", "computer vision", "llm", "rag",
+    "forward deployed engineer", "forward deployed software engineer", "forward deployed", "fde",
+    "ai engineer", "ai/ml engineer", "ai ml engineer", "ml engineer", "machine learning engineer",
+    "machine learning", "applied ai engineer", "applied ml engineer", "computer vision", "llm", "rag",
 ]
 LOCATION = "India"
 REMOTE_LOCATION_KEYWORDS = ["india", "asia", "worldwide", "global", "anywhere", "remote"]
@@ -95,7 +97,8 @@ LINKEDIN_KEYWORDS = (
     '"Full Stack Developer" OR "Software Development Engineer" OR '
     '"Software Engineer" OR "Frontend Developer" OR "Backend Developer" OR '
     '"React Developer" OR "React Native Developer" OR "Node.js Developer" OR '
-    '"Python Developer" OR "FastAPI Developer" OR "AI Engineer"'
+    '"Python Developer" OR "FastAPI Developer" OR "AI Engineer" OR '
+    '"Forward Deployed Engineer" OR "Machine Learning Engineer" OR "AI/ML Engineer" OR "ML Engineer"'
 )
 LINKEDIN_EXPERIENCE_LEVEL = "2,3"     # 2=Entry, 3=Associate
 LINKEDIN_MAX_PAGES = 8
@@ -104,7 +107,11 @@ DESC_FETCH_DELAY_RANGE = (2, 4)
 MAX_EXPERIENCE_YEARS = 2
 
 # JobSpy-backed sources
-JOBSPY_SEARCH_TERMS = ["software engineer", "full stack developer", "backend developer", "react developer", "python developer"]
+JOBSPY_SEARCH_TERMS = [
+    "software engineer", "full stack developer", "backend developer",
+    "react developer", "python developer", "forward deployed engineer",
+    "ai engineer", "machine learning engineer", "ai/ml engineer"
+]
 JOBSPY_RESULTS_WANTED = 25
 
 # Sources whose server-side query already did the keyword matching skip the

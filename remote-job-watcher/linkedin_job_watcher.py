@@ -49,12 +49,13 @@ LOCATIONS = [
 # Number of pages to fetch per location (LinkedIn returns ~10-25 jobs per page)
 PAGES_PER_LOCATION = 2
 
-# Target roles (Full Stack / Frontend / Backend / React / Node / Python / AI)
+# Target roles (Full Stack / Frontend / Backend / React / Node / Python / AI / FDE)
 KEYWORDS = (
     '"Full Stack Developer" OR "Software Development Engineer" OR '
     '"Software Engineer" OR "Frontend Developer" OR "Backend Developer" OR '
     '"React Developer" OR "React Native Developer" OR "Node.js Developer" OR '
-    '"Python Developer" OR "FastAPI Developer" OR "AI Engineer"'
+    '"Python Developer" OR "FastAPI Developer" OR "AI Engineer" OR '
+    '"Forward Deployed Engineer" OR "Machine Learning Engineer" OR "AI/ML Engineer"'
 )
 
 EXPERIENCE_LEVEL = "2,3"     # 2=Entry level, 3=Associate (excludes fresher-only/internship roles)
