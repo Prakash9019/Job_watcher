@@ -208,6 +208,17 @@ class StateStore:
         rec = self.records.get(key)
         if rec:
             rec["last_seen_at"] = now
+            # Backfill metadata for records created by earlier versions. Keep
+            # existing non-empty values, but never substitute first_seen_at for
+            # a missing provider publication timestamp.
+            for field in (
+                "source", "external_id", "url", "job_url", "title", "company",
+                "location", "posted_at", "posted_at_display", "is_remote",
+                "match_score", "applicants", "applicants_display", "tags", "ct_hash",
+            ):
+                value = job.get(field)
+                if value not in (None, "") and rec.get(field) in (None, ""):
+                    rec[field] = value
             return
         self.records[key] = {
             "id": key,
