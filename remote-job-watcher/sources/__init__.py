@@ -22,7 +22,7 @@ class Context:
 
 
 def registry() -> dict:
-    from . import (greenhouse_source, himalayas_source, hn_source, jobicy_source, jobspy_source,
+    from . import (ashby_source, greenhouse_source, himalayas_source, hn_source, jobicy_source, jobspy_source,
                    lever_source, linkedin_source, remoteok_source, remotive_source, wwr_source, yc_source)
     reg = {
         "linkedin": linkedin_source.fetch,
@@ -35,6 +35,7 @@ def registry() -> dict:
         "hn": hn_source.fetch,
         "greenhouse": greenhouse_source.fetch,
         "lever": lever_source.fetch,
+        "ashby": ashby_source.fetch,
     }
     for site in jobspy_source.SITES:
         reg[site] = jobspy_source.make_fetcher(site)
@@ -43,4 +44,4 @@ def registry() -> dict:
 
 ALL_SOURCE_NAMES = ["linkedin", "indeed", "glassdoor", "google", "naukri",
                     "remoteok", "remotive", "himalayas", "jobicy", "wwr", "yc", "hn",
-                    "greenhouse", "lever"]
+                    "greenhouse", "lever", "ashby"]

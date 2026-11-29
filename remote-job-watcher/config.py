@@ -51,7 +51,7 @@ TITLE_EXCLUDE_KEYWORDS = [
     " ii", " iii", " iv", "3+", "4+", "5+", "6+", "7+", "8+",
     # Zero Internship Policy
     "intern", "interns", "internship", "internships", "trainee", "trainees",
-    "fresher", "freshers", "apprentice", "apprenticeship", "campus", "co-op", "coop",
+    "apprentice", "apprenticeship", "campus", "co-op", "coop",
     # Non-technical / Irrelevant roles
     "recruiter", "recruitment", "talent acquisition", "human resources", "hr executive",
     "mechanical", "civil", "electrical engineer", "hardware lab",
@@ -112,14 +112,14 @@ JOBSPY_RESULTS_WANTED = 25
 SERVER_FILTERED_SOURCES = {"linkedin", "indeed", "glassdoor", "googlejobs", "naukri"}  # slugs of the source labels
 # Sources that cover the whole world: the REMOTE_LOCATION_KEYWORDS rule applies.
 LOCATION_CHECKED_SOURCES = {"remoteok", "remotive", "himalayas", "jobicy", "weworkremotely",
-                            "ycombinator", "hackernews", "greenhouse", "lever"}
+                            "ycombinator", "hackernews", "greenhouse", "lever", "ashby"}
 
 # Sources split into High-Velocity Sniping (Fast Tier) and Background (Slow Tier)
-FAST_TIER_SOURCES = ["linkedin", "naukri", "indeed", "greenhouse", "lever"]
+FAST_TIER_SOURCES = ["linkedin", "naukri", "indeed", "greenhouse", "lever", "ashby"]
 SLOW_TIER_SOURCES = ["himalayas", "remoteok", "remotive", "wwr", "jobicy", "yc", "hn"]
 
 ENABLED_SOURCES = {
-    "linkedin": True, "naukri": True, "indeed": True, "greenhouse": True, "lever": True,
+    "linkedin": True, "naukri": True, "indeed": True, "greenhouse": True, "lever": True, "ashby": True,
     "remoteok": True, "remotive": True, "himalayas": True, "jobicy": True, "wwr": True,
     "yc": True, "hn": True,
     "glassdoor": False, "google": False,
@@ -204,10 +204,10 @@ def read_env_file(path: Path = BASE_DIR / ".env") -> dict:
 
 
 def load_company_boards(path) -> dict:
-    """Read config/company_boards.json -> {"greenhouse": [tokens], "lever": [sites]}.
+    """Read config/company_boards.json -> {"greenhouse": [tokens], "lever": [sites], "ashby": [slugs]}.
     Missing/invalid file means no company boards (the sources become no-ops)."""
     import json
-    result = {"greenhouse": [], "lever": []}
+    result = {"greenhouse": [], "lever": [], "ashby": []}
     path = Path(path)
     if not path.exists():
         return result

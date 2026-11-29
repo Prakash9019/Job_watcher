@@ -39,6 +39,7 @@ import filters
 from sources import Context, registry, ALL_SOURCE_NAMES
 from state_store import StateStore
 from jobspy.matcher import evaluate_job_match
+from jobspy.notifier import notify_new_jobs
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -78,25 +79,24 @@ def get_active_sources(args, settings) -> list[str]:
     return [s for s in names if settings.enabled.get(s, True) and s in reg]
 
 
-def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str, dict]:
-    """
-    Two-stage strict candidate evaluation:
-    Returns (passed: bool, reason: str, match_details: dict)
-    """
+def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
+    """Stage 1: Card-level checks (0 network requests)."""
     title = job.get("title", "")
-    desc = job.get("description", "")
-
-    # Stage 1: Card-level checks (0 network requests)
     if filters.is_internship(job):
-        return False, "Internship / Trainee excluded", {}
+        return False, "Internship / Trainee excluded"
 
     if filters.is_excluded_skill(job, settings):
-        return False, "Excluded technology stack (.NET, C#, PHP, Angular, Flutter, etc.)", {}
+        return False, "Excluded technology stack (.NET, C#, PHP, Angular, Flutter, etc.)"
 
     if filters.title_excluded(title, settings):
-        return False, "Excluded title / seniority keyword", {}
+        return False, "Excluded title / seniority keyword"
 
-    # Stage 2: Detail-level checks
+    return True, "Passed Stage 1"
+
+
+def evaluate_stage_2(job: dict, settings, now=None) -> tuple[bool, str, dict]:
+    """Stage 2: Detail-level checks (experience, applicants, freshness, resume match)."""
+    desc = job.get("description", "")
     if filters.description_requires_more_experience(desc, settings.max_experience_years):
         return False, "Requires 3+ years experience", {}
 
@@ -104,20 +104,17 @@ def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str, dict]:
         apps = job.get("applicants")
         return False, f"Applicant count exceeded ({apps} >= {settings.max_applicants})", {}
 
-    # Freshness check
     f_status = filters.freshness(job, settings, now)
     if f_status == "old":
         return False, "Exceeds freshness window", {}
     if f_status == "unknown" and settings.strict_freshness:
         return False, "Unknown posting date (strict freshness)", {}
 
-    # Strict matcher check
     match_eval = evaluate_job_match(job)
     if match_eval.get("match_status") != "MATCH":
         reasons = match_eval.get("reasons", ["Does not match candidate profile"])
         return False, reasons[0], match_eval
 
-    # Scoring
     score = filters.score_job(job, settings, now)
     job["match_score"] = score
     if score < settings.min_match_score:
@@ -126,36 +123,70 @@ def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str, dict]:
     return True, "Passed", match_eval
 
 
+def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str, dict]:
+    """Two-stage strict candidate evaluation."""
+    s1_ok, s1_reason = evaluate_stage_1(job, settings)
+    if not s1_ok:
+        return False, s1_reason, {}
+    return evaluate_stage_2(job, settings, now)
+
+
 def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
     active_sources = get_active_sources(args, settings)
     now = datetime.now(timezone.utc)
-    ctx = Context(state=state, log=lambda m: print(f"  {m}", flush=True))
 
     print(f"\n[{now.strftime('%Y-%m-%d %H:%M:%S UTC')}] Starting Snipe Cycle")
     print(f"  Tier: {args.tier.upper()} | Freshness: <= {settings.freshness_minutes}m | Max Apps: < {settings.max_applicants}")
     print(f"  Active Sources ({len(active_sources)}): {', '.join(active_sources)}\n")
 
     new_matches = []
+    funnel: dict[str, dict[str, int]] = {}
+    warnings: list[str] = []
     stats = {"queried": 0, "total_raw": 0, "passed_filter": 0, "already_seen": 0, "new": 0, "failed_sources": []}
 
     for name in active_sources:
         stats["queried"] += 1
+        funnel[name] = {"fetched": 0, "stage1": 0, "stage2": 0, "new": 0}
+        source_logs = []
+        source_ctx = Context(state=state, log=lambda m: (source_logs.append(str(m)), print(f"  {m}", flush=True)))
+
         print(f"--> Querying {name}...", flush=True)
+        raw_jobs = []
         try:
             fetcher = reg[name]
-            raw_jobs = fetcher(settings, ctx)
+            raw_jobs = fetcher(settings, source_ctx)
+            funnel[name]["fetched"] = len(raw_jobs)
             stats["total_raw"] += len(raw_jobs)
             print(f"    Fetched {len(raw_jobs)} raw results from {name}")
         except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
             stats["failed_sources"].append(name)
-            print(f"    FAILED {name}: {type(exc).__name__}: {exc}", flush=True)
+            print(f"    FAILED {name}: {err_msg}", flush=True)
+            if name == "linkedin" and any(code in err_msg for code in ("429", "999")):
+                warnings.append("⚠️  [LinkedIn]: Encountered HTTP 429/999 rate limiting; guest queries throttled.")
             continue
 
-        for job in raw_jobs:
-            passed, reason, match_eval = evaluate_job(job, settings, now)
-            if not passed:
-                continue
+        # Per-source specific checks & warnings
+        if name == "linkedin":
+            log_str = " ".join(source_logs)
+            if "429" in log_str or "999" in log_str:
+                warnings.append("⚠️  [LinkedIn]: Received HTTP 429/999 rate limit; queries may be throttled.")
+            if raw_jobs and all(j.get("applicants") is None for j in raw_jobs):
+                warnings.append("⚠️  [LinkedIn]: Applicant count was None for all fetched jobs (layout changed or description unparsed).")
 
+        if name == "naukri" and len(raw_jobs) == 0:
+            warnings.append("⚠️  [Naukri]: 0 results returned. May require wider freshness window or encountered Cloudflare verification.")
+
+        for job in raw_jobs:
+            s1_ok, _ = evaluate_stage_1(job, settings)
+            if not s1_ok:
+                continue
+            funnel[name]["stage1"] += 1
+
+            s2_ok, _, match_eval = evaluate_stage_2(job, settings, now)
+            if not s2_ok:
+                continue
+            funnel[name]["stage2"] += 1
             stats["passed_filter"] += 1
 
             if state.is_seen(job):
@@ -163,18 +194,44 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
                 state.mark_seen(job)  # update last_seen_at
             else:
                 state.mark_seen(job)
+                funnel[name]["new"] += 1
                 stats["new"] += 1
                 job["match_details"] = match_eval
                 new_matches.append(job)
 
     state.save()
 
+    # Per-Source Funnel Summary Table
     print("\n" + "=" * 80)
-    print(f"Cycle Stats: Queried: {stats['queried']} | Raw Jobs: {stats['total_raw']} | "
-          f"Passed Filter: {stats['passed_filter']} | Already Seen: {stats['already_seen']} | Brand New: {stats['new']}")
-    if stats["failed_sources"]:
-        print(f"Failed sources: {', '.join(stats['failed_sources'])}")
-    print("=" * 80 + "\n")
+    print("📊 PER-SOURCE FUNNEL BREAKDOWN")
+    print("=" * 80)
+    f_header = f"{'Source':<18} {'Fetched':<12} {'After Stage 1':<16} {'After Stage 2':<16} {'Brand New':<10}"
+    print(f_header)
+    print("-" * 80)
+    t_fetched = sum(v["fetched"] for v in funnel.values())
+    t_s1 = sum(v["stage1"] for v in funnel.values())
+    t_s2 = sum(v["stage2"] for v in funnel.values())
+    t_new = sum(v["new"] for v in funnel.values())
+    for src, counts in funnel.items():
+        print(f"{src:<18} {counts['fetched']:<12} {counts['stage1']:<16} {counts['stage2']:<16} {counts['new']:<10}")
+    print("-" * 80)
+    print(f"{'Total':<18} {t_fetched:<12} {t_s1:<16} {t_s2:<16} {t_new:<10}")
+    print("=" * 80)
+
+    if warnings:
+        print("\n⚠️  Warnings & Diagnoses:")
+        for w in warnings:
+            print(f"  {w}")
+
+    # Instant alerts
+    if new_matches:
+        alert_res = notify_new_jobs(new_matches, max_items=5)
+        sent = [ch for ch, ok in alert_res.items() if ok]
+        if sent:
+            print(f"\n🔔 Instant alerts sent via: {', '.join(sent)}")
+
+    print(f"\nCycle Complete: Queried: {stats['queried']} | Raw: {stats['total_raw']} | "
+          f"Passed Filters: {stats['passed_filter']} | Seen: {stats['already_seen']} | Brand New: {stats['new']}\n")
 
     return new_matches
 

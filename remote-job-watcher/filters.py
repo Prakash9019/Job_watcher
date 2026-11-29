@@ -38,11 +38,11 @@ def company_excluded(company: str, settings) -> bool:
 
 
 def is_internship(job: dict) -> bool:
-    """Strictly reject any internship / trainee / fresher / apprentice role."""
+    """Strictly reject any internship / trainee / apprentice / campus role."""
     title = f" {job.get('title', '')} "
     intern_kws = [
         "intern", "interns", "internship", "internships", "trainee", "trainees",
-        "fresher", "freshers", "apprentice", "apprenticeship", "campus", "co-op", "coop"
+        "apprentice", "apprenticeship", "campus", "co-op", "coop"
     ]
     if _contains_any(title, intern_kws, plural=True):
         return True
@@ -88,9 +88,9 @@ def is_excluded_skill(job: dict, settings) -> bool:
     return False
 
 
-# Rejects "3+ years", "4-6 years", "minimum 3 yrs", "at least 5 years"
+# Rejects "3+ years", "4-6 years", "minimum 3 yrs", "at least 5 years" anchored to requirement context
 SENIOR_EXP_PATTERN = re.compile(
-    r"(?:minimum|at least|min\.?|over|more than)?\s*\b([3-9]|1[0-5])\s*(?:\+|plus|\s*-\s*\d+)?\s*(?:years?|yrs?)\b",
+    r"(?:minimum|at least|min\.?|with|require[sd]?|need[sd]?|having)\s+(?:of\s+)?([3-9]|1[0-5])\s*(?:\+|plus|\s*-\s*\d+)?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:experience|exp)?\b",
     re.IGNORECASE,
 )
 

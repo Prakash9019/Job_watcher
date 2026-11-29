@@ -39,9 +39,9 @@ def parse_experience_required(text: str) -> Optional[int]:
     return None
 
 
-# Rejects "3+ years", "4-6 years", "minimum 3 yrs", "at least 5 years"
+# Rejects "3+ years", "4-6 years", "minimum 3 yrs", "at least 5 years" anchored to requirement context
 SENIOR_EXP_PATTERN = re.compile(
-    r"(?:minimum|at least|min\.?|over|more than)?\s*\b([3-9]|1[0-5])\s*(?:\+|plus|\s*-\s*\d+)?\s*(?:years?|yrs?)\b",
+    r"(?:minimum|at least|min\.?|with|require[sd]?|need[sd]?|having)\s+(?:of\s+)?([3-9]|1[0-5])\s*(?:\+|plus|\s*-\s*\d+)?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:experience|exp)?\b",
     re.IGNORECASE,
 )
 
@@ -97,7 +97,7 @@ def evaluate_job_match(job_dict: Dict[str, Any], candidate_resume: Dict[str, Any
 
     # 1. STRICT INTERNSHIP EXCLUSION (No internships allowed)
     intern_kws = ["intern", "interns", "internship", "internships", "trainee", "trainees",
-                  "apprentice", "apprenticeship", "co-op", "coop", "campus", "fresher", "freshers"]
+                  "apprentice", "apprenticeship", "co-op", "coop", "campus"]
     for ikw in intern_kws:
         if _check_pattern(ikw, title_padded):
             return {

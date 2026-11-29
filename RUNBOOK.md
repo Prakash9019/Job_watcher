@@ -90,13 +90,17 @@ Open your browser and navigate to:
 ### Architecture Highlights
 
 1. **Two-Tier Source Separation**:
-   - **Fast Tier (Sniping on 30–60 min loops)**: LinkedIn, Naukri, Indeed, Greenhouse, Lever. Supports real-time Date Descending (`sortBy=DD`) and native 1-hour time filters (`f_TPR=r3600`, `hours_old=1`).
+   - **Fast Tier (Sniping on 30–60 min loops)**: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby. Supports real-time Date Descending (`sortBy=DD`) and native 1-hour time filters (`f_TPR=r3600`, `hours_old=1`).
    - **Slow Tier (Background on 6–12 hr loops)**: Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN. Low posting frequency, reserved for broader checks.
 2. **Two-Stage Deterministic Filtering**:
-   - **Stage 1 (Card Level - 0 Network Requests)**: Instantly drops titles matching internships (`intern`, `trainee`, `apprentice`, `campus`), seniority (`senior`, `lead`, `principal`, `staff`, `manager`), or excluded stacks (`.net`, `c#`, `php`, `angular`, `flutter`, `salesforce`, `sap`, `qa`).
-   - **Stage 2 (Detail Level)**: Evaluates description using deterministic regex (`SENIOR_EXP_PATTERN` & `JUNIOR_OVERRIDE_PATTERN`) to reject 3+ YoE while safely passing 0–2 YoE ranges. Parses live applicant counts to reject `>= 100 applicants`.
-3. **Unified State Cache (`data/seen_jobs.json`)**:
-   - Prevents duplicate alerts across repeated runs. Legacy LinkedIn IDs and remote job URLs are automatically imported.
+   - **Stage 1 (Card Level - 0 Network Requests)**: Instantly drops titles matching internships (`intern`, `trainee`, `apprentice`, `campus`), seniority (`senior`, `lead`, `principal`, `staff`, `manager`), or excluded stacks (`.net`, `c#`, `php`, `angular`, `flutter`, `salesforce`, `sap`, `qa`). Legitimate 0–2 YoE roles mentioning `"fresher"` are safely preserved.
+   - **Stage 2 (Detail Level)**: Evaluates description using deterministic regex (`SENIOR_EXP_PATTERN` & `JUNIOR_OVERRIDE_PATTERN`) anchored to requirement keywords (`minimum`, `at least`, `with`, `requires`, `needs`) so company bios ("10+ years in business") don't falsely reject 0–2 YoE roles. Parses live applicant counts to reject `>= 100 applicants`.
+3. **Cross-Board Deduplication (`data/seen_jobs.json`)**:
+   - Normalizes `(company_name, job_title)` by lowercasing, stripping punctuation, and removing corporate suffixes (`pvt ltd`, `inc`, `llc`, `technologies`, `solutions`). Roles seen within 7 days on one board (e.g. LinkedIn) are automatically deduplicated and skipped when seen on another (e.g. Greenhouse/Ashby).
+4. **Instant Alerts**:
+   - Dispatches instant alerts via free Discord webhook (`DISCORD_WEBHOOK_URL`), Telegram Bot (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`), and local Windows desktop toast (`winotify`).
+5. **Per-Source Funnel Logging**:
+   - Concise summary table at the end of every run showing: `Source | Fetched | After Stage 1 | After Stage 2 | Brand New`, with diagnostic warnings for HTTP 429/999 or zero-result sources.
 
 ### Sniping Commands
 
@@ -373,7 +377,7 @@ python -m pytest
 
 Expected output:
 ```
-============================== 71 passed in ~13s ==============================
+============================== 76 passed in ~10s ==============================
 ```
 - `tests/test_dashboard.py`: Verifies Flask endpoints, `/api/jobs`, and sync locking.
 - `remote-job-watcher/tests/test_watcher.py`: Verifies URL normalization, filters, and scoring.

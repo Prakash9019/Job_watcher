@@ -50,20 +50,9 @@ def parse_jobs(html: str) -> list[dict]:
     return jobs
 
 
-def description_requires_more_experience(html: str, max_years: int) -> bool:
-    text = re.sub(r"<[^>]+>", " ", html).lower()
-    patterns = [r"(\d+(?:\.\d+)?)\s*\+\s*years", r"(\d+(?:\.\d+)?)\s*-\s*\d+(?:\.\d+)?\s*years",
-                r"(\d+(?:\.\d+)?)\s*to\s*\d+(?:\.\d+)?\s*years",
-                r"minimum\s*of\s*(\d+(?:\.\d+)?)\s*years", r"at least\s*(\d+(?:\.\d+)?)\s*years",
-                r"(\d+(?:\.\d+)?)\s*years?\s*of\s*experience"]
-    found = []
-    for p in patterns:
-        for m in re.finditer(p, text):
-            try:
-                found.append(float(m.group(1)))
-            except ValueError:
-                pass
-    return bool(found) and min(found) > max_years
+def description_requires_more_experience(html: str, max_years: int = 2) -> bool:
+    text = re.sub(r"<[^>]+>", " ", html)
+    return not filters.is_experience_valid(text)
 
 
 def fetch(settings, ctx) -> list[dict]:

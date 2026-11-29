@@ -7,5 +7,9 @@
   "lever": [
     "REPLACE_WITH_LEVER_SITE_NAME",
     "another-lever-site"
+  ],
+  "ashby": [
+    "REPLACE_WITH_ASHBY_COMPANY_SLUG",
+    "another-ashby-slug"
   ]
 }

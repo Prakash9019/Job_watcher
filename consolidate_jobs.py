@@ -39,7 +39,7 @@ EXCLUDE_SKILLS = [
 
 INTERN_KEYWORDS = [
     "intern", "interns", "internship", "internships", "trainee", "trainees",
-    "fresher", "freshers", "apprentice", "apprenticeship", "campus", "co-op", "coop"
+    "apprentice", "apprenticeship", "campus", "co-op", "coop"
 ]
 
 SENIOR_KEYWORDS = [

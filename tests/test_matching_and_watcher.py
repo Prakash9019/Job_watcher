@@ -179,3 +179,124 @@ def test_snipe_cli_args():
     assert args.max_applicants == 50
     assert args.tier == "fast"
     assert args.output == "TEST_REPORT.md"
+
+
+def test_fresher_roles_allowed_and_internships_blocked():
+    from jobspy.matcher import evaluate_job_match
+    # Fresher role should not be blocked as internship
+    job_fresher = {
+        "title": "Software Engineer (Fresher)",
+        "description": "Looking for freshers with good knowledge of Python, React, and Node.js. 0-1 years of experience."
+    }
+    res_fresher = evaluate_job_match(job_fresher)
+    assert res_fresher["match_status"] == "MATCH"
+    assert res_fresher["experience_match"] is True
+
+    # Real internship must still be 100% blocked
+    job_intern = {
+        "title": "Software Engineer Trainee / Intern",
+        "description": "6 months internship opportunity with stipend."
+    }
+    res_intern = evaluate_job_match(job_intern)
+    assert res_intern["match_status"] == "INTERNSHIP_EXCLUDED"
+
+
+def test_senior_exp_pattern_anchoring():
+    import filters as watcher_filters
+    from jobspy.matcher import is_experience_valid as matcher_exp_valid
+
+    # Company bio with "10+ years" should NOT falsely reject 0-2 YoE candidate
+    bio_text = "Founded in 2012, our company has 10+ years of domain experience. We are seeking a Junior Developer with 1-2 years experience in Python and FastAPI."
+    assert watcher_filters.is_experience_valid(bio_text) is True
+    assert matcher_exp_valid(bio_text) is True
+
+    # True senior requirements SHOULD be rejected
+    senior_req_1 = "Candidate must have minimum 4 years of experience building distributed systems."
+    senior_req_2 = "We require at least 5 years of experience in production environments."
+    assert watcher_filters.is_experience_valid(senior_req_1) is False
+    assert matcher_exp_valid(senior_req_1) is False
+    assert watcher_filters.is_experience_valid(senior_req_2) is False
+    assert matcher_exp_valid(senior_req_2) is False
+
+
+def test_cross_board_deduplication(tmp_path):
+    from state_store import StateStore
+    from models import make_job
+
+    st_path = tmp_path / "test_cross_seen.json"
+    store = StateStore(st_path)
+
+    job_li = make_job(
+        source="LinkedIn",
+        title="Software Engineer - Python",
+        company="Google India Pvt. Ltd.",
+        url="https://linkedin.com/jobs/view/111",
+        description="Python backend role.",
+    )
+    job_gh = make_job(
+        source="Greenhouse",
+        title="Software Engineer (Python)",
+        company="Google, Inc.",
+        url="https://boards.greenhouse.io/google/jobs/222",
+        description="Python role on greenhouse.",
+    )
+
+    assert not store.is_seen(job_li)
+    store.mark_seen(job_li)
+    store.save()
+
+    # Second job from Greenhouse has different source, ID, and URL, but same company & title
+    assert store.is_seen(job_gh, cross_board=True, days=7) is True
+    assert store.is_seen(job_gh, cross_board=False) is False
+
+
+def test_ashby_source_parsing():
+    from sources import ashby_source
+    mock_data = {
+        "jobs": [
+            {
+                "id": "ashby-uuid-1",
+                "title": "Software Engineer - Backend",
+                "department": "Engineering",
+                "team": "Core",
+                "employmentType": "FullTime",
+                "location": "Remote - India",
+                "secondaryLocations": [{"location": "Bengaluru, India"}],
+                "publishedAt": "2026-11-29T06:00:00.000Z",
+                "isRemote": True,
+                "jobUrl": "https://jobs.ashbyhq.com/linear/ashby-uuid-1",
+                "descriptionPlain": "We are looking for a Python and Node backend engineer.",
+            }
+        ]
+    }
+    jobs = ashby_source.parse(mock_data, "linear")
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["source"] == "Ashby"
+    assert j["title"] == "Software Engineer - Backend"
+    assert j["company"] == "Linear"
+    assert "India" in j["location"]
+    assert j["is_remote"] is True
+    assert j["url"] == "https://jobs.ashbyhq.com/linear/ashby-uuid-1"
+
+
+def test_notifier_graceful_fallback():
+    from jobspy.notifier import notify_new_jobs
+    dummy_jobs = [
+        {
+            "company": "FastTech",
+            "title": "Backend Engineer",
+            "url": "https://example.com/fasttech/1",
+            "posted_at_display": "15m ago",
+            "applicants": 12,
+            "match_score": 85,
+        }
+    ]
+    # Without env vars configured, should gracefully return False without raising exceptions
+    res = notify_new_jobs(dummy_jobs)
+    assert isinstance(res, dict)
+    assert "discord" in res
+    assert "telegram" in res
+    assert "desktop" in res
+    assert res["discord"] is False
+    assert res["telegram"] is False

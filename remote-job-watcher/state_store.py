@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from models import job_key, canonical_url
+from models import job_key, canonical_url, parse_datetime
 
 PRUNE_AFTER_DAYS = 180
 
@@ -19,11 +20,49 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def normalize_company(company: str) -> str:
+    """Normalize company name by lowercasing, stripping punctuation, and removing corporate suffixes."""
+    if not company:
+        return ""
+    s = company.lower()
+    # Remove punctuation
+    s = re.sub(r"[^\w\s]", " ", s)
+    # Strip common corporate suffixes as words
+    suffixes = [
+        r"\bpvt\s+ltd\b", r"\bprivate\s+limited\b", r"\bltd\b", r"\binc\b", r"\bincorporated\b",
+        r"\bllc\b", r"\bllp\b", r"\bgmbh\b", r"\bcorp\b", r"\bcorporation\b",
+        r"\btechnologies\b", r"\btechnology\b", r"\bsolutions\b", r"\bservices\b",
+        r"\bindia\b", r"\bsoftware\b"
+    ]
+    for suf in suffixes:
+        s = re.sub(suf, " ", s, flags=re.IGNORECASE)
+    return " ".join(s.split())
+
+
+def normalize_title(title: str) -> str:
+    """Normalize job title by lowercasing and stripping punctuation."""
+    if not title:
+        return ""
+    s = title.lower()
+    s = re.sub(r"[^\w\s]", " ", s)
+    return " ".join(s.split())
+
+
+def company_title_hash(company: str, title: str) -> str:
+    """Generate normalized (company, title) hash key."""
+    c = normalize_company(company)
+    t = normalize_title(title)
+    if not c or not t:
+        return ""
+    return f"{c}::{t}"
+
+
 class StateStore:
     def __init__(self, path):
         self.path = Path(path)
         self.records: dict = {}
         self._similar: dict = {}
+        self._company_title_seen: dict = {}
         self.load()
 
     def load(self):
@@ -106,11 +145,20 @@ class StateStore:
 
     def _reindex(self):
         self._similar = {}
+        self._company_title_seen = {}
         for key, rec in self.records.items():
-            if rec.get("title") and rec.get("company"):
-                self._similar.setdefault((rec["title"].lower(), rec["company"].lower()), rec["source"])
+            comp = rec.get("company", "")
+            title = rec.get("title", "")
+            if comp and title:
+                self._similar.setdefault((title.lower(), comp.lower()), rec.get("source", ""))
+                ct_hash = company_title_hash(comp, title)
+                if ct_hash:
+                    seen_at = rec.get("last_seen_at") or rec.get("first_seen_at") or _now()
+                    prev = self._company_title_seen.get(ct_hash)
+                    if not prev or seen_at > prev:
+                        self._company_title_seen[ct_hash] = seen_at
 
-    def is_seen(self, job: dict) -> bool:
+    def is_seen(self, job: dict, cross_board: bool = True, days: int = 7) -> bool:
         # 1. Exact canonical job_key match
         k = job_key(job)
         if k in self.records:
@@ -120,7 +168,7 @@ class StateStore:
         ext_id = job.get("external_id")
         if ext_id:
             ext_str = str(ext_id).strip()
-            for prefix in ("", "li-", "in-", "nk-", "linkedin:id:", "indeed:id:", "naukri:id:"):
+            for prefix in ("", "li-", "in-", "nk-", "as-", "linkedin:id:", "indeed:id:", "naukri:id:", "ashby:id:"):
                 cand = f"{prefix}{ext_str}"
                 if cand in self.records:
                     return True
@@ -134,10 +182,29 @@ class StateStore:
             if f"url:{c_url}" in self.records or f"url:{url}" in self.records:
                 return True
 
+        # 4. Cross-board deduplication: check normalized (company, title) within 7 days
+        if cross_board:
+            comp = job.get("company", "")
+            title = job.get("title", "")
+            ct_hash = company_title_hash(comp, title)
+            if ct_hash and ct_hash in self._company_title_seen:
+                last_seen_str = self._company_title_seen[ct_hash]
+                dt, _ = parse_datetime(last_seen_str)
+                if dt:
+                    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+                    if dt >= cutoff:
+                        return True
+                else:
+                    return True
+
         return False
 
     def mark_seen(self, job: dict):
         key, now = job_key(job), _now()
+        ct_hash = company_title_hash(job.get("company", ""), job.get("title", ""))
+        if ct_hash:
+            self._company_title_seen[ct_hash] = now
+
         rec = self.records.get(key)
         if rec:
             rec["last_seen_at"] = now
@@ -154,7 +221,8 @@ class StateStore:
             "last_seen_at": now,
             "match_score": job.get("match_score"),
             "applicants": job.get("applicants"),
-            "applicants_display": job.get("applicants_display", "")
+            "applicants_display": job.get("applicants_display", ""),
+            "ct_hash": ct_hash,
         }
         self._similar.setdefault((job["title"].lower(), job["company"].lower()), job["source"])
 
@@ -172,6 +240,6 @@ class StateStore:
         os.replace(tmp, self.path)
 
     def reset(self):
-        self.records, self._similar = {}, {}
+        self.records, self._similar, self._company_title_seen = {}, {}, {}
         if self.path.exists():
             self.path.unlink()

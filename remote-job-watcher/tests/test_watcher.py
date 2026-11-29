@@ -126,7 +126,8 @@ def test_state_persistence_and_duplicate_note(tmp_path):
     assert rec["first_seen_at"] and rec["url"] == a["url"]
     other = job(source="Remotive", url="https://r.com/9")
     assert st2.possible_duplicate_of(other) == "Remote OK"
-    assert not st2.is_seen(other)  # not hidden across sources
+    assert not st2.is_seen(other, cross_board=False)  # exact id/url not seen
+    assert st2.is_seen(other, cross_board=True)  # cross-board duplicate skipped within 7 days
 
 
 def test_corrupt_state_recovers(tmp_path):

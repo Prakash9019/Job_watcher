@@ -28,7 +28,7 @@ CANDIDATE_RESUME: Dict = {
     ],
     "excluded_title_keywords": [
         "intern", "interns", "internship", "internships", "trainee", "trainees",
-        "fresher", "freshers", "apprentice", "apprenticeship", "co-op", "coop", "campus",
+        "apprentice", "apprenticeship", "co-op", "coop", "campus",
         "senior", "sr.", "sr ", "lead", "principal", "staff", "manager", "director", "head of", "architect",
         "sde 2", "sde ii", "sde-2", "sde-ii", "sde 3", "sde iii", "software engineer 2", "software engineer ii",
         " ii", " iii", " iv", " 2", " 3", "3+", "4+", "5+", "6+", "7+", "8+"

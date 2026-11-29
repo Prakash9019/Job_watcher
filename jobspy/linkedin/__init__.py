@@ -111,7 +111,7 @@ class LinkedIn(Scraper):
                     else None
                 ),
                 "sortBy": "DD",
-                "f_E": "2",  # 2=Entry level
+                "f_E": "2,3",  # 2=Entry level, 3=Associate
             }
             if seconds_old is not None:
                 params["f_TPR"] = f"r{seconds_old}"
