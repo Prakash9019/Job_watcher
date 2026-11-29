@@ -1,5 +1,7 @@
 # Job Watcher & Dashboard — Operations Runbook
 
+> 📖 **Single Source of Truth:** For candidate preferences, adapter inventory, architecture diagrams, and Phase 2 backlog, refer to [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+
 This guide covers how to run, monitor, configure, and troubleshoot the Job Watcher suite and its Web Dashboard with automatic background scheduling.
 
 ---
@@ -26,11 +28,11 @@ To work inside the activated virtual environment in PowerShell:
 You do **not** even need to activate the environment or switch directories. You can run any watcher or dashboard directly from the project root (`C:\Users\HI\Job_watcher`):
 
 ```powershell
-# 1. Ultra-Fresh Sniping (< 1 Hour, < 100 Applicants, Zero Internships, No .NET/C#)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --max-applicants 100
+# 1. Ultra-Fresh Sniping (< 1 Hour LinkedIn, 24h ATS, < 100 Applicants, Zero Internships, No .NET/C#)
+& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --ats-hours 24 --max-applicants 100
 
 # 2. 30-Minute Ultra-Sniping with < 50 Applicants
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 30 --max-applicants 50
+& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 30 --ats-hours 12 --max-applicants 50
 
 # 3. Launch Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
@@ -105,20 +107,20 @@ Open your browser and navigate to:
 ### Sniping Commands
 
 ```powershell
-# Standard 1-Hour Snipe (< 100 Applicants, Fast Tier)
-python snipe.py --minutes 60 --max-applicants 100
+# Standard 1-Hour Snipe (< 100 Applicants, Fast Tier, ATS 24h)
+python snipe.py --minutes 60 --ats-hours 24 --max-applicants 100
 
-# 30-Minute Ultra-Sniping (< 50 Applicants)
-python snipe.py --minutes 30 --max-applicants 50
+# 30-Minute Ultra-Sniping (< 50 Applicants, ATS 12h)
+python snipe.py --minutes 30 --ats-hours 12 --max-applicants 50
 
 # Continuous 30-Minute Polling Loop
-python snipe.py --minutes 60 --max-applicants 100 --loop --interval 1800
+python snipe.py --minutes 60 --ats-hours 24 --max-applicants 100 --loop --interval 1800
 
 # Run specific sources only
-python snipe.py --sources linkedin,naukri --minutes 60
+python snipe.py --sources linkedin,naukri,ashby --minutes 60
 
 # Run all tiers (fast + slow)
-python snipe.py --tier all --minutes 120
+python snipe.py --tier all --minutes 120 --ats-hours 24
 ```
 
 ### Outputs

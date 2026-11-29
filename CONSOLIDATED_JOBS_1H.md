@@ -1,6 +1,6 @@
 # 🎯 Sniper Job Report (< 60m / < 100 Apps)
 
-**Generated:** 2026-11-29 02:26 UTC  
+**Generated:** 2026-11-29 03:51 UTC  
 **Window:** Last 60 minutes  
 **Applicant Cap:** < 100 applicants  
 **Candidate Experience:** 0–2 Years (Strictly no 3+ YoE / Senior / Staff / Lead)  

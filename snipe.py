@@ -47,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Ultra-fresh (< 1h / < 100 apps) job sniping runner.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--minutes", "-m", type=int, default=60, help="Freshness window in minutes")
+    p.add_argument("--minutes", "-m", type=int, default=60, help="Freshness window in minutes for high-velocity sources (LinkedIn, Naukri, Indeed)")
+    p.add_argument("--ats-hours", type=int, default=24, help="Freshness window in hours for company ATS boards (Greenhouse, Lever, Ashby)")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
     p.add_argument("--tier", "-t", choices=["fast", "slow", "all"], default="fast", help="Scraping source tier")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
@@ -79,6 +80,10 @@ def get_active_sources(args, settings) -> list[str]:
     return [s for s in names if settings.enabled.get(s, True) and s in reg]
 
 
+ATS_SOURCES = {"greenhouse", "lever", "ashby"}
+STAGE_2_CATEGORIES = ["Freshness", "Location", "Experience", "Skills", "Applicants", "Score"]
+
+
 def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
     """Stage 1: Card-level checks (0 network requests)."""
     title = job.get("title", "")
@@ -94,41 +99,60 @@ def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
     return True, "Passed Stage 1"
 
 
-def evaluate_stage_2(job: dict, settings, now=None) -> tuple[bool, str, dict]:
-    """Stage 2: Detail-level checks (experience, applicants, freshness, resume match)."""
+def evaluate_stage_2(job: dict, settings, now=None) -> tuple[bool, str, str, dict]:
+    """Stage 2: Detail-level checks (experience, applicants, freshness, location, resume match).
+    Returns: (passed: bool, drop_category: str, drop_reason: str, match_details: dict)
+    """
     desc = job.get("description", "")
-    if filters.description_requires_more_experience(desc, settings.max_experience_years):
-        return False, "Requires 3+ years experience", {}
 
-    if filters.applicant_count_exceeded(job, settings):
-        apps = job.get("applicants")
-        return False, f"Applicant count exceeded ({apps} >= {settings.max_applicants})", {}
-
+    # 1. Freshness check
     f_status = filters.freshness(job, settings, now)
     if f_status == "old":
-        return False, "Exceeds freshness window", {}
+        return False, "Freshness", "Exceeds freshness window", {}
     if f_status == "unknown" and settings.strict_freshness:
-        return False, "Unknown posting date (strict freshness)", {}
+        return False, "Freshness", "Unknown posting date (strict freshness)", {}
 
+    # 2. Location / Region eligibility check
+    if not filters.location_ok(job, settings):
+        return False, "Location", "Ineligible region or non-remote overseas role", {}
+
+    # 3. Experience check
+    if filters.description_requires_more_experience(desc, settings.max_experience_years):
+        return False, "Experience", "Requires 3+ years experience", {}
+
+    # 4. Excluded skills
+    if filters.is_excluded_skill(job, settings):
+        return False, "Skills", "Excluded technology stack in description", {}
+
+    # 5. Applicant count
+    if filters.applicant_count_exceeded(job, settings):
+        apps = job.get("applicants")
+        return False, "Applicants", f"Applicant count exceeded ({apps} >= {settings.max_applicants})", {}
+
+    # 6. Resume matcher check
     match_eval = evaluate_job_match(job)
     if match_eval.get("match_status") != "MATCH":
+        status = match_eval.get("match_status")
         reasons = match_eval.get("reasons", ["Does not match candidate profile"])
-        return False, reasons[0], match_eval
+        cat = "Experience" if status == "EXPERIENCE_TOO_HIGH" else ("Skills" if status == "EXCLUDED_SKILL" else "Skills")
+        return False, cat, reasons[0], match_eval
 
+    # 7. Relevance scoring threshold
     score = filters.score_job(job, settings, now)
     job["match_score"] = score
     if score < settings.min_match_score:
-        return False, f"Score below threshold ({score} < {settings.min_match_score})", match_eval
+        return False, "Score", f"Score below threshold ({score} < {settings.min_match_score})", match_eval
 
-    return True, "Passed", match_eval
+    return True, "Passed", "Passed", match_eval
 
 
 def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str, dict]:
-    """Two-stage strict candidate evaluation."""
+    """Two-stage strict candidate evaluation (returns passed, reason, match_eval)."""
     s1_ok, s1_reason = evaluate_stage_1(job, settings)
     if not s1_ok:
         return False, s1_reason, {}
-    return evaluate_stage_2(job, settings, now)
+    s2_ok, _, s2_reason, match_eval = evaluate_stage_2(job, settings, now)
+    return s2_ok, s2_reason, match_eval
 
 
 def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
@@ -136,25 +160,29 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
     now = datetime.now(timezone.utc)
 
     print(f"\n[{now.strftime('%Y-%m-%d %H:%M:%S UTC')}] Starting Snipe Cycle")
-    print(f"  Tier: {args.tier.upper()} | Freshness: <= {settings.freshness_minutes}m | Max Apps: < {settings.max_applicants}")
+    print(f"  Tier: {args.tier.upper()} | Freshness: <= {settings.freshness_minutes}m (ATS Boards: <= {args.ats_hours}h) | Max Apps: < {settings.max_applicants}")
     print(f"  Active Sources ({len(active_sources)}): {', '.join(active_sources)}\n")
 
     new_matches = []
     funnel: dict[str, dict[str, int]] = {}
+    stage2_drops: dict[str, dict[str, int]] = {}
     warnings: list[str] = []
     stats = {"queried": 0, "total_raw": 0, "passed_filter": 0, "already_seen": 0, "new": 0, "failed_sources": []}
 
     for name in active_sources:
         stats["queried"] += 1
         funnel[name] = {"fetched": 0, "stage1": 0, "stage2": 0, "new": 0}
+        stage2_drops[name] = {cat: 0 for cat in STAGE_2_CATEGORIES}
         source_logs = []
         source_ctx = Context(state=state, log=lambda m: (source_logs.append(str(m)), print(f"  {m}", flush=True)))
+
+        source_settings = settings.with_(freshness_minutes=args.ats_hours * 60) if name in ATS_SOURCES else settings
 
         print(f"--> Querying {name}...", flush=True)
         raw_jobs = []
         try:
             fetcher = reg[name]
-            raw_jobs = fetcher(settings, source_ctx)
+            raw_jobs = fetcher(source_settings, source_ctx)
             funnel[name]["fetched"] = len(raw_jobs)
             stats["total_raw"] += len(raw_jobs)
             print(f"    Fetched {len(raw_jobs)} raw results from {name}")
@@ -178,14 +206,20 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
             warnings.append("⚠️  [Naukri]: 0 results returned. May require wider freshness window or encountered Cloudflare verification.")
 
         for job in raw_jobs:
-            s1_ok, _ = evaluate_stage_1(job, settings)
+            s1_ok, _ = evaluate_stage_1(job, source_settings)
             if not s1_ok:
                 continue
             funnel[name]["stage1"] += 1
 
-            s2_ok, _, match_eval = evaluate_stage_2(job, settings, now)
+            s2_ok, drop_cat, _, match_eval = evaluate_stage_2(job, source_settings, now)
             if not s2_ok:
+                if drop_cat in stage2_drops[name]:
+                    stage2_drops[name][drop_cat] += 1
+                else:
+                    stage2_drops[name].setdefault(drop_cat, 0)
+                    stage2_drops[name][drop_cat] += 1
                 continue
+
             funnel[name]["stage2"] += 1
             stats["passed_filter"] += 1
 
@@ -201,7 +235,7 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
 
     state.save()
 
-    # Per-Source Funnel Summary Table
+    # 1. Per-Source Funnel Summary Table
     print("\n" + "=" * 80)
     print("📊 PER-SOURCE FUNNEL BREAKDOWN")
     print("=" * 80)
@@ -217,6 +251,23 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
     print("-" * 80)
     print(f"{'Total':<18} {t_fetched:<12} {t_s1:<16} {t_s2:<16} {t_new:<10}")
     print("=" * 80)
+
+    # 2. Stage 2 Drop-Reason Telemetry Table
+    print("\n" + "=" * 88)
+    print("📉 STAGE 2 DROP REASON TELEMETRY (Why Stage 1 Survivors Were Dropped)")
+    print("=" * 88)
+    d_header = f"{'Source':<16} {'Freshness':<12} {'Location':<12} {'Experience':<12} {'Skills':<10} {'Applicants':<12} {'Score':<8}"
+    print(d_header)
+    print("-" * 88)
+    totals_cat = {cat: sum(stage2_drops[src].get(cat, 0) for src in stage2_drops) for cat in STAGE_2_CATEGORIES}
+    for src in stage2_drops:
+        d = stage2_drops[src]
+        print(f"{src:<16} {d.get('Freshness', 0):<12} {d.get('Location', 0):<12} {d.get('Experience', 0):<12} "
+              f"{d.get('Skills', 0):<10} {d.get('Applicants', 0):<12} {d.get('Score', 0):<8}")
+    print("-" * 88)
+    print(f"{'Total':<16} {totals_cat['Freshness']:<12} {totals_cat['Location']:<12} {totals_cat['Experience']:<12} "
+          f"{totals_cat['Skills']:<10} {totals_cat['Applicants']:<12} {totals_cat['Score']:<8}")
+    print("=" * 88)
 
     if warnings:
         print("\n⚠️  Warnings & Diagnoses:")

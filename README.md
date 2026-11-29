@@ -1,6 +1,8 @@
 <img src="https://github.com/cullenwatson/JobSpy/assets/78247585/ae185b7e-e444-4712-8bb9-fa97f53e896b" width="400">
 
-**JobSpy** is a job scraping library with the goal of aggregating all the jobs from popular job boards with one tool.
+> 📘 **Architecture & Implementation Plan:** For system architecture, target candidate profile rules (0–2 YoE, no internships), complete adapter inventory, and sniping workflows, refer to [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) and the operational [RUNBOOK.md](RUNBOOK.md).
+
+**JobSpy & Job Sniper Suite** is a high-velocity job discovery and sniping system with deterministic two-stage filtering, unified cross-board deduplication, and instant alerting.
 
 ## Features
 

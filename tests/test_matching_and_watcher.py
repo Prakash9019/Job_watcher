@@ -174,8 +174,9 @@ def test_snipe_evaluate_job_filters():
 def test_snipe_cli_args():
     import snipe
     parser = snipe.build_parser()
-    args = parser.parse_args(["--minutes", "30", "--max-applicants", "50", "--tier", "fast", "--output", "TEST_REPORT.md"])
+    args = parser.parse_args(["--minutes", "30", "--ats-hours", "12", "--max-applicants", "50", "--tier", "fast", "--output", "TEST_REPORT.md"])
     assert args.minutes == 30
+    assert args.ats_hours == 12
     assert args.max_applicants == 50
     assert args.tier == "fast"
     assert args.output == "TEST_REPORT.md"
