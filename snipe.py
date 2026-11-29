@@ -175,7 +175,8 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
         source_logs = []
         source_ctx = Context(state=state, log=lambda m: (source_logs.append(str(m)), print(f"  {m}", flush=True)))
 
-        # One exact freshness policy for every adapter. No tier-specific exceptions.\n        source_settings = settings
+        # One exact freshness policy for every adapter. No tier-specific exceptions.
+        source_settings = settings
 
         print(f"--> Querying {name}...", flush=True)
         raw_jobs = []
