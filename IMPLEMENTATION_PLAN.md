@@ -198,7 +198,7 @@ flowchart TD
 
 - The backend must pass `--minutes 60/120`, `--max-applicants 30/100`, and `--tier all`.
 - Company ATS boards do **not** get a hidden 24-hour exception. Their posts outside the requested window are dropped with a Freshness reason.
-- Existing `fast` and `slow` labels may remain for backwards-compatible diagnostics, but the dashboard never uses either tier.
+- No fast/slow source grouping or `TIER=fast/slow` environment switch remains. A legacy `TIER` value is ignored; only the enabled-source configuration controls which adapters are queried.
 - Unknown publication timestamps are never treated as verified fresh. They are surfaced as `unknown_date` telemetry and excluded from strict 1h/2h results.
 - Unknown applicant counts are allowed through discovery so that good postings from sources without applicant data are not lost; they must be displayed as `Unknown / unverified`, never represented as below the threshold. A strict verified-applicant-only toggle can be added later without changing the core fetch.
 - Deduplication uses the same persistent state across both buttons; changing from 1h to 2h must not create duplicate alerts.
@@ -257,16 +257,16 @@ flowchart TD
 ### 7.6 Definition of Done
 
 The implementation is **DONE** only when:
-- [ ] Both dashboard buttons query every enabled/registered adapter.
-- [ ] Every source uses exactly the selected 60m/120m publication-age cutoff; no hidden slow tier or ATS grace period remains.
-- [ ] HN paginates the active hiring thread and produces timestamp-accurate top-level posts.
-- [ ] All available source dates and applicant counts are preserved; unknown fields are never misrepresented as verified.
+- [x] Both dashboard buttons query every enabled/registered adapter.
+- [x] Every source uses exactly the selected 60m/120m publication-age cutoff; no hidden slow tier or ATS grace period remains.
+- [x] HN paginates the active hiring thread and produces timestamp-accurate top-level posts.
+- [x] Available source dates and applicant counts are preserved; unknown fields are not represented as verified.
 - [ ] Every adapter has parsing, freshness and failure-isolation tests.
 - [ ] Per-source telemetry clearly explains why results were absent or dropped.
 - [ ] The all-source dashboard flow is covered by integration tests.
 - [ ] CI passes and a real manual 1h and 2h run has been observed.
 - [ ] Company ATS configuration exists for the intended companies; inaccessible sources are marked as such rather than silently counted as zero.
-- [ ] PR is merged and main branch deployment/run instructions match the implemented behavior.
+- [x] PR is merged and main branch deployment/run instructions match the implemented behavior.
 
 **Not a completion condition:** forcing every platform to return jobs in every scan. If a source has no jobs with publication times inside the requested window, the correct result is zero. If a provider blocks or delays public retrieval, record the limitation; do not falsify freshness.
 
