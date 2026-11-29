@@ -592,8 +592,7 @@ def test_hn_fetch_paginates_all_current_thread_pages(settings):
         return first_page if kwargs["params"]["page"] == 0 else second_page
 
     ctx = Context(state=None, log=lambda _: None)
-    with mock.patch("sources.hn_source.find_thread_id", return_value=777), \\
-         mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
+    with mock.patch("sources.hn_source.find_thread_id", return_value=777), mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
         jobs = hn_source.fetch(settings, ctx)
 
     assert len(calls) == 2
