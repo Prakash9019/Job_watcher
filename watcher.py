@@ -1,195 +1,320 @@
+"""
+watcher.py - Unified Continuous Job Watcher & Live Terminal Sniping
+
+Continuously monitors ALL 13 supported job sources:
+  - LinkedIn, Indeed, Naukri, Greenhouse, Lever, Ashby,
+  - Hacker News, Y Combinator, Himalayas, RemoteOK, Remotive, Jobicy, We Work Remotely
+
+Filters strictly for:
+  - 0-2 Years of Experience (Strictly no 3+ YoE / Senior / Staff / Lead)
+  - Zero internships (All trainees & internships excluded; freshers preserved)
+  - Zero excluded stacks (.NET, C#, PHP, Angular, Flutter, Ruby, Salesforce, SAP, QA)
+  - Low applicant counts (< 100 applicants; unverified counts preserved)
+
+When new jobs are found:
+  - Displays clickable direct apply URLs in the terminal (Ctrl+Click to open)
+  - Updates LIVE_JOBS_FEED.md with direct Markdown links
+  - Dispatches Windows desktop toast notifications (via winotify) and Discord/Telegram
+  - Automatically deduplicates against data/seen_jobs.json
+
+Usage:
+  python watcher.py                           # Continuous loop, checks every 5 mins, 2h window
+  python watcher.py --hours 4                 # Check past 4 hours
+  python watcher.py --hours 24                # Daily catchup scan (past 24h)
+  python watcher.py --minutes 60              # Ultra-fresh sniping (past 60m)
+  python watcher.py --max-applicants 50       # Low applicant threshold (< 50 apps)
+  python watcher.py --once                    # Single scan, then exit
+  python watcher.py --interval 300            # Poll every 300 seconds (5 mins)
+  python watcher.py --sources linkedin,ashby  # Scan specific sources
+"""
+from __future__ import annotations
+
 import argparse
 import os
+import signal
 import sys
 import time
-import signal
-import logging
-import pandas as pd
+from datetime import datetime, timezone
+from pathlib import Path
 
-from jobspy import scrape_jobs
+# Setup paths
+ROOT_DIR = Path(__file__).resolve().parent
+WATCHER_DIR = ROOT_DIR / "remote-job-watcher"
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+if str(WATCHER_DIR) not in sys.path:
+    sys.path.insert(0, str(WATCHER_DIR))
+
+import config
+import filters
+from sources import Context, registry, ALL_SOURCE_NAMES
+from state_store import StateStore
 from jobspy.matcher import evaluate_job_match
-from jobspy.dedup import JobDeduplicator
-from jobspy.notifier import handle_new_job
-from jobspy.yc import fetch_yc_jobs
+from jobspy.notifier import notify_new_jobs
 
-# Set up logger
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("Watcher")
-
-# Flag for graceful shutdown
+# Graceful shutdown handler
 running = True
 
-def signal_handler(sig, frame):
+def handle_sigint(sig, frame):
     global running
-    logger.info("Interrupt received! Stopping watcher gracefully...")
+    print("\n\n🛑 Received stop signal. Exiting Job Watcher gracefully...")
     running = False
 
-signal.signal(signal.SIGINT, signal_handler)
-signal.signal(signal.SIGTERM, signal_handler)
+signal.signal(signal.SIGINT, handle_sigint)
+signal.signal(signal.SIGTERM, handle_sigint)
 
 
-def load_config():
-    """
-    Loads configuration settings from environment variables or .env file.
-    """
-    if os.path.exists(".env"):
-        with open(".env", "r") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    key, val = line.split("=", 1)
-                    os.environ.setdefault(key.strip(), val.strip())
-
-    sites_raw = os.environ.get("SITES", "linkedin,indeed,zip_recruiter,google")
-    sites = [s.strip() for s in sites_raw.split(",") if s.strip()]
-
-    terms_raw = os.environ.get("SEARCH_TERMS", "software engineer,full stack engineer,backend engineer,AI engineer")
-    search_terms = [t.strip() for t in terms_raw.split(",") if t.strip()]
-
-    location = os.environ.get("LOCATION", "India")
-    is_remote = os.environ.get("REMOTE", "true").lower() in ("true", "1", "yes")
-    interval = int(os.environ.get("WATCH_INTERVAL_MINUTES", 15))
-    hours_old = int(os.environ.get("HOURS_OLD", 24))
-    results_wanted = int(os.environ.get("RESULTS_WANTED", 50))
-
-    yc_enabled = os.environ.get("YC_ENABLED", "true").lower() in ("true", "1", "yes")
-
-    return {
-        "yc_enabled": yc_enabled,
-        "sites": sites,
-        "search_terms": search_terms,
-        "location": location,
-        "is_remote": is_remote,
-        "interval_minutes": interval,
-        "hours_old": hours_old,
-        "results_wanted": results_wanted,
-    }
-
-
-def process_job_dict(job_dict: dict, dedup: JobDeduplicator):
-    """
-    Matches a job against the resume, dedups it, and notifies if new + relevant.
-    """
-    # Evaluate resume match
-    match_res = evaluate_job_match(job_dict)
-
-    # Deduplicate and register state
-    is_new, job_key = dedup.process_job(
-        job_dict=job_dict,
-        match_score=match_res["match_score"],
-        match_status=match_res["match_status"]
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Unified continuous job watcher with live terminal links.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-
-    # Trigger event only for NEW + relevant jobs that haven't been notified
-    if is_new and not dedup.is_notified(job_dict):
-        if match_res["match_status"] == "MATCH" and match_res["match_score"] >= 30:
-            job_dict["match_result"] = match_res
-            try:
-                handle_new_job(job_dict)
-                dedup.mark_notified(job_dict)
-            except Exception as ne:
-                logger.error(f"Error handling notification for job {job_key}: {ne}")
-        else:
-            logger.debug(f"Job {job_key} skipped notification (Status: {match_res['match_status']}, Score: {match_res['match_score']})")
+    p.add_argument("--hours", "-H", type=float, default=None, help="Freshness window in hours (e.g. 1, 2, 4, 24)")
+    p.add_argument("--minutes", "-m", type=int, default=120, help="Freshness window in minutes (default: 120m / 2h)")
+    p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
+    p.add_argument("--interval", "-i", type=int, default=300, help="Polling interval in seconds between cycles (default: 300s / 5m)")
+    p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
+    p.add_argument("--once", action="store_true", help="Run one scan cycle and exit (no continuous loop)")
+    p.add_argument("--min-score", type=int, default=30, help="Minimum relevance score")
+    p.add_argument("--output", "-o", default="LIVE_JOBS_FEED.md", help="Markdown output feed file")
+    p.add_argument("--reset-state", action="store_true", help="Clear seen jobs cache before running")
+    return p
 
 
-def run_yc_cycle(config: dict, dedup: JobDeduplicator):
-    """
-    Polls Y Combinator Work at a Startup listings and runs each job through the pipeline.
-    """
-    logger.info("Fetching Y Combinator (Work at a Startup) jobs...")
-    try:
-        jobs = fetch_yc_jobs(remote_only=config["is_remote"])
-    except Exception as e:
-        logger.error(f"YC fetch failed: {e}. Continuing operation.")
-        return
-    logger.info(f"Fetched {len(jobs)} YC jobs. Evaluating against resume...")
+def get_active_sources(args, settings) -> list[str]:
+    reg = registry()
+    if args.sources:
+        selected = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
+        return [s for s in selected if s in reg]
+    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, True) and s in reg]
+
+
+def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str]:
+    """Strict two-stage deterministic candidate evaluation."""
+    title = job.get("title", "")
+    desc = job.get("description", "")
+
+    # Stage 1: Card-level checks
+    if filters.is_internship(job):
+        return False, "Internship / Trainee"
+    if filters.is_excluded_skill(job, settings):
+        return False, "Excluded stack (.NET/C#/PHP/Angular/Flutter)"
+    if filters.title_excluded(title, settings):
+        return False, "Excluded title / Seniority"
+
+    # Stage 2: Detail-level checks
+    f_status = filters.freshness(job, settings, now)
+    if f_status == "old":
+        return False, "Exceeds freshness window"
+    if f_status == "unknown" and settings.strict_freshness:
+        return False, "Unknown posting date"
+
+    if not filters.location_ok(job, settings):
+        return False, "Ineligible region"
+
+    if filters.description_requires_more_experience(desc, settings.max_experience_years):
+        return False, "Requires 3+ years experience"
+
+    if filters.is_excluded_skill(job, settings):
+        return False, "Excluded technology stack in description"
+
+    if filters.applicant_count_exceeded(job, settings):
+        apps = job.get("applicants")
+        return False, f"Applicant count exceeded ({apps} >= {settings.max_applicants})"
+
+    match_eval = evaluate_job_match(job)
+    if match_eval.get("match_status") != "MATCH":
+        reasons = match_eval.get("reasons", ["Does not match profile"])
+        return False, reasons[0]
+
+    score = filters.score_job(job, settings, now)
+    job["match_score"] = score
+    if score < settings.min_match_score:
+        return False, f"Score below threshold ({score} < {settings.min_match_score})"
+
+    return True, "Passed"
+
+
+def print_job_alert(job: dict, index: int, total: int):
+    comp = job.get("company") or "Unknown Company"
+    title = job.get("title") or "Unknown Role"
+    source = job.get("source") or "Unknown"
+    loc = job.get("location") or "Remote / India"
+    posted = job.get("posted_at_display") or "Recent"
+    apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unverified")
+    score = job.get("match_score", "N/A")
+    url = job.get("url", "")
+
+    print("\n" + "╔" + "═" * 100 + "╗")
+    print(f"║ 🎯 NEW MATCH [{index}/{total}] - {title[:60]:<60} ║")
+    print("╠" + "═" * 100 + "╣")
+    print(f"║  Company:    {comp:<84} ║")
+    print(f"║  Role:       {title:<84} ║")
+    print(f"║  Source:     {source:<20} Location: {loc[:50]:<52} ║")
+    print(f"║  Posted:     {posted:<20} Applicants: {apps:<20} Score: {str(score):<16} ║")
+    print(f"║                                                                                                    ║")
+    print(f"║  👉 DIRECT APPLY LINK (Click or Ctrl+Click):                                                       ║")
+    print(f"║     {url:<90} ║")
+    print("╚" + "═" * 100 + "╝\n")
+
+
+def append_to_markdown_feed(jobs: list[dict], output_path: Path, freshness_mins: int):
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    new_file = not output_path.exists() or output_path.stat().st_size == 0
+
+    lines = []
+    if new_file:
+        lines.extend([
+            f"# 🚀 Live Job Feed (0–2 YoE / Fresh Postings)",
+            f"",
+            f"**Automated Job Watcher Feed**  ",
+            f"Candidate profile: 0-2 YoE (Python, React, Node, AI) | Zero Internships | No .NET/C#  ",
+            f"",
+            f"| Discovered | Company | Role | Source | Location | Posted | Applicants | Match Score | Apply URL |",
+            f"|---|---|---|---|---|---|---|---|---|",
+        ])
+
     for job in jobs:
+        comp = (job.get("company") or "Unknown").replace("|", "-")
+        role = (job.get("title") or "Unknown").replace("|", "-")
+        src = job.get("source") or "Unknown"
+        loc = (job.get("location") or "Remote/India").replace("|", "-")
+        posted = job.get("posted_at_display") or "Recent"
+        apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unverified")
+        score = job.get("match_score", 0)
+        url = job.get("url", "")
+        lines.append(f"| {now_str} | **{comp}** | {role} | {src} | {loc} | {posted} | {apps} | {score} | [Apply Now]({url}) |")
+
+    with output_path.open("a", encoding="utf-8") as f:
+        f.write("\n" + "\n".join(lines) + "\n")
+
+
+def run_watcher_cycle(active_sources, settings, state, reg, output_path: Path) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    now_local = datetime.now().strftime("%H:%M:%S")
+
+    print(f"\n{'=' * 80}")
+    print(f"[{now_local}] 🔄 Scanning {len(active_sources)} sources (Freshness: <= {settings.freshness_minutes}m | Max Apps: < {settings.max_applicants})")
+    print(f"{'=' * 80}")
+
+    new_jobs = []
+    stats = {"fetched": 0, "passed": 0, "seen": 0, "new": 0}
+
+    for name in active_sources:
         if not running:
             break
-        process_job_dict(job, dedup)
-
-
-def run_watcher_cycle(config: dict, dedup: JobDeduplicator):
-    """
-    Runs a single scraping and matching iteration.
-    """
-    logger.info(f"Starting job scrape for terms: {config['search_terms']} | Location: {config['location']}")
-    
-    for term in config["search_terms"]:
-        if not running:
-            break
-        try:
-            logger.info(f"Scraping term '{term}' across sites: {config['sites']}")
-            jobs_df: pd.DataFrame = scrape_jobs(
-                site_name=config["sites"],
-                search_term=term,
-                location=config["location"],
-                is_remote=config["is_remote"],
-                results_wanted=config["results_wanted"],
-                hours_old=config["hours_old"],
-            )
-
-            if jobs_df is None or jobs_df.empty:
-                logger.info(f"No jobs found for term '{term}'.")
-                continue
-
-            logger.info(f"Fetched {len(jobs_df)} jobs for '{term}'. Evaluating against resume...")
-
-            for _, job_row in jobs_df.iterrows():
-                if not running:
-                    break
-                process_job_dict(job_row.to_dict(), dedup)
-
-        except Exception as e:
-            logger.error(f"Error occurred during scrape cycle for term '{term}': {e}. Continuing operation.")
+        print(f"  • Querying {name}...", end=" ", flush=True)
+        fetcher = reg.get(name)
+        if not fetcher:
+            print("Not registered")
             continue
 
-    if config.get("yc_enabled") and running:
-        run_yc_cycle(config, dedup)
+        ctx = Context(state=state, log=lambda m: None)
+        try:
+            raw_jobs = fetcher(settings, ctx)
+            print(f"Fetched {len(raw_jobs)} listings")
+            stats["fetched"] += len(raw_jobs)
+        except Exception as exc:
+            print(f"FAILED ({type(exc).__name__})")
+            continue
+
+        for job in raw_jobs:
+            if not running:
+                break
+            passed, reason = evaluate_job(job, settings, now)
+            if not passed:
+                continue
+            stats["passed"] += 1
+
+            if state.is_seen(job):
+                stats["seen"] += 1
+                state.mark_seen(job)
+            else:
+                state.mark_seen(job)
+                new_jobs.append(job)
+                stats["new"] += 1
+
+    state.save()
+
+    # Output results
+    if new_jobs:
+        print(f"\n🎉 FOUND {len(new_jobs)} NEW MATCHES! Displaying links below:\n")
+        for i, job in enumerate(new_jobs, 1):
+            print_job_alert(job, i, len(new_jobs))
+
+        append_to_markdown_feed(new_jobs, output_path, settings.freshness_minutes)
+        print(f"📝 Appended {len(new_jobs)} jobs to {output_path.resolve()}")
+
+        # Dispatch Desktop & Instant alerts
+        notify_new_jobs(new_jobs, max_items=5)
+    else:
+        print(f"\nℹ️  Cycle finished. Total scanned: {stats['fetched']} | Passed rules: {stats['passed']} | New: 0 (All previously seen or older than {settings.freshness_minutes}m).")
+
+    return new_jobs
 
 
 def main():
-    parser = argparse.ArgumentParser(description="JobSpy Continuous Job Watcher & Resume Matcher")
-    parser.add_argument("--once", action="store_true", help="Run a single scrape cycle and exit")
-    parser.add_argument("--interval", type=int, help="Override check interval in minutes")
+    parser = build_parser()
     args = parser.parse_args()
 
-    config = load_config()
-    if args.interval:
-        config["interval_minutes"] = args.interval
+    # Determine freshness minutes
+    if args.hours is not None:
+        freshness_minutes = int(args.hours * 60)
+    else:
+        freshness_minutes = args.minutes
 
-    dedup = JobDeduplicator()
-    logger.info("JobSpy Watcher initialized.")
-    logger.info(f"Interval: {config['interval_minutes']} mins | Mode: {'Single Run (--once)' if args.once else 'Continuous'}")
+    # Load settings
+    settings = config.load_settings()
+    settings = settings.with_(
+        freshness_minutes=freshness_minutes,
+        max_applicants=args.max_applicants,
+        min_match_score=args.min_score,
+        strict_freshness=False,  # Allow jobs with estimated recent dates
+    )
 
-    backoff_seconds = 10
+    reg = registry()
+    state = StateStore(settings.state_file)
+    output_path = ROOT_DIR / args.output
 
+    if args.reset_state:
+        print("Resetting seen jobs cache...")
+        state.reset()
+
+    active_sources = get_active_sources(args, settings)
+
+    print("\n" + "═" * 80)
+    print("🚀 JOB WATCHER INITIALIZED — REAL-TIME JOB SNIPING")
+    print("═" * 80)
+    print(f"  • Candidate Profile:   0–2 Years of Experience (Strict)")
+    print(f"  • Policy:              Zero Internships (Freshers preserved) | No .NET, C#, PHP, Angular")
+    print(f"  • Freshness Window:    Past {freshness_minutes} minutes ({freshness_minutes / 60:.1f} hours)")
+    print(f"  • Applicant Cap:       < {settings.max_applicants} applicants (Unverified allowed)")
+    print(f"  • Polling Interval:    Every {args.interval} seconds ({args.interval / 60:.1f} minutes)")
+    print(f"  • Active Sources ({len(active_sources)}): {', '.join(active_sources)}")
+    print(f"  • Live Feed File:      {output_path.name}")
+    print(f"  • Mode:                {'Single Scan (--once)' if args.once else 'Continuous Loop (Press Ctrl+C to stop)'}")
+    print("═" * 80 + "\n")
+
+    cycle_count = 0
     while running:
-        start_time = time.time()
+        cycle_count += 1
         try:
-            run_watcher_cycle(config, dedup)
-            backoff_seconds = 10 # reset backoff on successful cycle
-        except Exception as e:
-            logger.error(f"Unhandled error in main watcher loop: {e}. Retrying in {backoff_seconds} seconds.")
-            time.sleep(backoff_seconds)
-            backoff_seconds = min(backoff_seconds * 2, 300) # exponential backoff up to 5 min
-            continue
+            run_watcher_cycle(active_sources, settings, state, reg, output_path)
+        except Exception as exc:
+            print(f"❌ Error during watcher cycle: {exc}", file=sys.stderr)
 
         if args.once or not running:
-            logger.info("Completed single run cycle (--once). Exiting.")
+            print("\n✅ Single run completed. Exiting.")
             break
 
-        sleep_seconds = config["interval_minutes"] * 60
-        logger.info(f"Cycle completed. Waiting {config['interval_minutes']} minutes before next run...")
-        
-        # Sleep in small increments to allow immediate response to Ctrl+C signal
-        for _ in range(int(sleep_seconds)):
+        print(f"\n⏳ Sleeping for {args.interval}s until next check (Press Ctrl+C to stop)...", flush=True)
+        for _ in range(args.interval):
             if not running:
                 break
             time.sleep(1)
 
-    logger.info("Watcher stopped.")
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
