@@ -118,7 +118,10 @@ def description_requires_more_experience(text: str, max_years: int = 2) -> bool:
 
 
 def applicant_count_exceeded(job: dict, settings) -> bool:
-    """Reject postings that have exceeded the user's application threshold (>= 100 applications)."""
+    """Reject postings at/above the selected cap when a count is available.
+
+    Unknown counts remain eligible for discovery but are not verified under the cap.
+    """
     if not settings.max_applicants:
         return False
     app_count = job.get("applicants")
@@ -196,7 +199,7 @@ def freshness(job: dict, settings, now=None) -> str:
         if settings.freshness_minutes < 1440:
             return "unknown"
         return "fresh" if dt.date() >= cutoff.date() else "old"
-    return "fresh" if dt >= cutoff else "old"
+    return "fresh" if dt > cutoff else "old"
 
 
 def evaluate(job: dict, settings, now=None) -> str:
