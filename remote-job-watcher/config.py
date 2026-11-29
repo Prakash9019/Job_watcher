@@ -114,12 +114,7 @@ SERVER_FILTERED_SOURCES = {"linkedin", "indeed", "glassdoor", "googlejobs", "nau
 LOCATION_CHECKED_SOURCES = {"remoteok", "remotive", "himalayas", "jobicy", "weworkremotely",
                             "ycombinator", "hackernews", "greenhouse", "lever", "ashby"}
 
-# Legacy source groups retained only for compatibility with non-sniper diagnostics.
-# The snipe runner and dashboard do not use a fast/slow split: all enabled,
-# registered sources are scanned under the same selected publication-age window.
-FAST_TIER_SOURCES = ["linkedin", "naukri", "indeed", "greenhouse", "lever", "ashby"]
-SLOW_TIER_SOURCES = ["himalayas", "remoteok", "remotive", "wwr", "jobicy", "yc", "hn"]
-ALL_FRESHNESS_SOURCES = FAST_TIER_SOURCES + SLOW_TIER_SOURCES
+# All registered, enabled sources are queried by each manual freshness scan.
 
 ENABLED_SOURCES = {
     "linkedin": True, "naukri": True, "indeed": True, "greenhouse": True, "lever": True, "ashby": True,
@@ -166,7 +161,7 @@ class Settings:
     desc_fetch_delay: tuple = DESC_FETCH_DELAY_RANGE
     max_experience_years: int = MAX_EXPERIENCE_YEARS
     max_applicants: int = MAX_APPLICANTS
-    tier: str = "fast"
+    tier: str = "all"
     jobspy_terms: list = field(default_factory=lambda: list(JOBSPY_SEARCH_TERMS))
     jobspy_results: int = JOBSPY_RESULTS_WANTED
     server_filtered: set = field(default_factory=lambda: set(SERVER_FILTERED_SOURCES))
@@ -186,7 +181,7 @@ class Settings:
 
 _ENV_KEYS = {"FRESHNESS_MINUTES", "POLL_INTERVAL_SECONDS", "LOCATION", "STRICT_FRESHNESS",
              "PRINT_UNKNOWN_DATE", "NOTIFY", "SOURCES", "KEYWORDS", "MIN_MATCH_SCORE",
-             "MAX_APPLICANTS", "MAX_EXPERIENCE_YEARS", "TIER"}
+             "MAX_APPLICANTS", "MAX_EXPERIENCE_YEARS"}
 
 
 def _bool(v: str) -> bool:
@@ -238,12 +233,6 @@ def load_settings(env: dict | None = None) -> Settings:
     if "MIN_MATCH_SCORE" in env: s.min_match_score = int(env["MIN_MATCH_SCORE"])
     if "MAX_APPLICANTS" in env: s.max_applicants = int(env["MAX_APPLICANTS"])
     if "MAX_EXPERIENCE_YEARS" in env: s.max_experience_years = int(env["MAX_EXPERIENCE_YEARS"])
-    if "TIER" in env:
-        s.tier = env["TIER"].strip().lower()
-        if s.tier == "fast":
-            s.enabled = {k: (k in FAST_TIER_SOURCES) for k in s.enabled}
-        elif s.tier == "slow":
-            s.enabled = {k: (k in SLOW_TIER_SOURCES) for k in s.enabled}
     if "KEYWORDS" in env: s.keywords = [k.strip() for k in env["KEYWORDS"].split(",") if k.strip()]
     if "SOURCES" in env:
         wanted = {k.strip().lower() for k in env["SOURCES"].split(",") if k.strip()}
