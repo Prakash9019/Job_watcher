@@ -301,3 +301,18 @@ def test_notifier_graceful_fallback():
     assert "desktop" in res
     assert res["discord"] is False
     assert res["telegram"] is False
+
+
+def test_consolidator_keeps_date_only_jobs_out_of_recent_views():
+    import consolidate_jobs
+
+    date_only = {
+        "posted_at": "2026-10-03T00:00:00+00:00",
+        "date_status": "date_only",
+    }
+    exact_time = {
+        "posted_at": "2026-10-03T11:59:00+00:00",
+        "date_status": "known",
+    }
+    assert consolidate_jobs.parse_job_timestamp(date_only) == 0.0
+    assert consolidate_jobs.parse_job_timestamp(exact_time) > 0.0
