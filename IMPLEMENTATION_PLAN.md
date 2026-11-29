@@ -10,7 +10,7 @@ Status: **Production / Active**
 
 The **Job Watcher & Sniper** repository is an ultra-fresh link discovery and sniping pipeline designed to capture **0–2 Years of Experience (YoE)** full-time software engineering roles published within **< 1–2 hours** with **< 100 applicants** with **zero paid API keys or third-party LLM costs**.
 
-The architecture transitions the codebase from a slow, general-purpose aggregator into a deterministic, two-tiered, two-stage sniping engine with unified cross-board state management and instant multi-channel alerting.
+The architecture uses one all-source, two-stage freshness scanner with unified cross-board state management and instant multi-channel alerting. Every enabled, registered adapter is checked on each manual run; a single strict 60-minute or 120-minute cutoff is applied after retrieval.
 
 ---
 
@@ -50,21 +50,21 @@ Any job requiring technologies the candidate does not know or want is 100% rejec
 
 Sources are strictly decoupled into execution tiers to maximize velocity where timing matters:
 
-| Tier | Source / Adapter | Target Roles / Hubs | Scraping Mechanism | Frequency | Status |
+| Manual scan | Source / Adapter | Target Roles / Hubs | Scraping Mechanism | Retrieval / Freshness | Status |
 |---|---|---|---|---|---|
-| **Fast Tier** | `linkedin` | India tech hubs & Global | Public guest HTML API (`/jobs-guest/jobs/api/seeMoreJobPostings/search`), `f_E=2,3`, `sortBy=DD`, `f_TPR=r3600`, 2–5s delay | 30–60 mins | **Active** |
-| **Fast Tier** | `naukri` | India Tech Hubs (BLR, HYD, etc.) | JobSpy Naukri adapter (`jobspy/naukri/`) querying 0-2 YoE terms | 30–60 mins | **Active** *(Cloudflare 406 handled gracefully)* |
-| **Fast Tier** | `indeed` | India & Remote | JobSpy Indeed adapter (`jobspy/indeed/`), `hours_old=1` | 30–60 mins | **Active** |
-| **Fast Tier** | `greenhouse` | Curated tech companies | Public Board API (`boards-api.greenhouse.io/v1/boards/{token}/jobs`) | 30–60 mins | **Active** |
-| **Fast Tier** | `lever` | Curated tech companies | Public Postings API (`api.lever.co/v0/postings/{site}?mode=json`) | 30–60 mins | **Active** |
-| **Fast Tier** | `ashby` | Modern tech startups | Public Job Board API (`api.ashbyhq.com/posting-api/job-board/{slug}`) | 30–60 mins | **Active** |
-| **Slow Tier** | `himalayas` | Global Remote | Public JSON API (`himalayas.app/jobs/api`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `remoteok` | Global Remote | Public JSON API (`remoteok.com/api`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `remotive` | Global Remote | Public JSON API (`remotive.com/api/remote-jobs`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `jobicy` | Global Remote | Public JSON API (`jobicy.com/api/v2/remote-jobs`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `wwr` | Global Remote | Category RSS Feeds | 6–12 hrs | **Active** |
-| **Slow Tier** | `yc` | YC Startups | WorkAtAStartup Algolia Search API | 6–12 hrs | **Active** |
-| **Slow Tier** | `hn` | Hacker News | Algolia API ("Who is hiring?" threads) | 6–12 hrs | **Active** |
+| **All-source** | `linkedin` | India tech hubs & Global | Public guest HTML API; newest-first, paginated, relative-age parsing | Queried on every 1h/2h run; strict local minute filter | **Active; guest endpoint can rate-limit** |
+| **All-source** | `naukri` | India Tech Hubs | JobSpy Naukri adapter | Queried on every 1h/2h run; strict local minute filter | **Active; Cloudflare 406 may block** |
+| **All-source** | `indeed` | India & Remote | JobSpy Indeed adapter | Coarse whole-hour retrieval; strict local minute filter | **Active; provider may return no recent results** |
+| **All-source** | `greenhouse` | Curated tech companies | Public Board API | Queried on every 1h/2h run; strict local minute filter | **Active when board tokens configured** |
+| **All-source** | `lever` | Curated tech companies | Public Postings API | Queried on every 1h/2h run; strict local minute filter | **Active when site IDs configured** |
+| **All-source** | `ashby` | Modern tech startups | Public Job Board API | Queried on every 1h/2h run; strict local minute filter | **Active when board slugs configured** |
+| **All-source** | `himalayas` | Global Remote | Public JSON API, paginated | Queried on every 1h/2h run; strict local minute filter | **Active; provider can be quiet** |
+| **All-source** | `remoteok` | Global Remote | Public JSON API | Queried on every 1h/2h run; strict local minute filter | **Active; provider can be quiet** |
+| **All-source** | `remotive` | Global Remote | Public JSON API | Queried on every 1h/2h run; strict local minute filter | **Active; API cadence/caps apply** |
+| **All-source** | `jobicy` | Global Remote | Public JSON API | Multiple supported query variations; strict local minute filter | **Active; API caps apply** |
+| **All-source** | `wwr` | Global Remote | Engineering category RSS feeds | Queried on every 1h/2h run; strict local minute filter | **Active; feed publication delay applies** |
+| **All-source** | `yc` | YC Startups | Work at a Startup public listing pages | Queried on every 1h/2h run; strict local minute filter | **Active; public page structure can change** |
+| **All-source** | `hn` | Hacker News hiring thread | Algolia API; paginated current “Who is hiring?” thread, top-level comments only | Per-comment `created_at_i`; strict local minute filter | **Active; up to Algolia's 1,000-hit search limit** |
 | **Disabled** | `glassdoor` | - | `jobspy/glassdoor` — Returns HTTP 400 location errors outside US | - | **Disabled** |
 | **Disabled** | `google` | - | `jobspy/google` — Google SERP callback format changed | - | **Disabled** |
 | **Disabled** | `ziprecruiter` | - | `jobspy/ziprecruiter` — US-only phone/region gating | - | **Disabled** |
@@ -76,8 +76,7 @@ Sources are strictly decoupled into execution tiers to maximize velocity where t
 ```mermaid
 flowchart TD
     subgraph Sourcing ["1. Sourcing Layer"]
-        FT["Fast Tier: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby"]
-        ST["Slow Tier: Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN"]
+        ALL["All enabled sources: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby, Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN"]
     end
 
     subgraph Stage1 ["2. Stage 1: Card-Level Filtering (0 Network Calls)"]
@@ -112,7 +111,7 @@ flowchart TD
         Desktop["Windows Toast (winotify)"]
     end
 
-    Sourcing --> Stage1
+    ALL --> Stage1
     S2 --> Stage2
     Stage2 -- "Survivor" --> State
     MarkSeen --> Notification
@@ -162,8 +161,8 @@ flowchart TD
   - Indeed: 0 *(No 60m postings)*
 - **Stage 1 Survivors:** **1,198** (1,920 dropped on titles: senior, internship, .NET/C#).
 - **Stage 2 Survivors:** **0**
-- **Diagnosis:** ATS boards (Greenhouse, Lever, Ashby) do not publish on a 60-minute loop; enforcing `--minutes 60` dropped virtually all ATS survivors under `Freshness`.
-- **Solution Implemented:** Added `--ats-hours 24` to allow company ATS boards to evaluate against a 24-hour freshness window while high-velocity boards (LinkedIn, Indeed) remain on `--minutes 60`. Added per-source Stage 2 drop telemetry.
+- **Diagnosis:** ATS boards (Greenhouse, Lever, Ashby) publish less frequently than high-velocity boards, so a strict 60-minute run can correctly return zero ATS matches. The older implementation concealed that by relaxing ATS freshness to 24 hours.
+- **Current policy:** Do not widen ATS freshness. Every configured ATS and remote source is queried, then its source timestamp is evaluated against the exact 60m/120m selected window. Zero matches are valid and must remain zero rather than showing jobs outside the requested window. Use the per-source funnel and drop telemetry to explain the outcome.
 
 ---
 
