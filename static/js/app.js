@@ -406,7 +406,7 @@
                 showToast("A sync task is already actively executing.");
             } else if (res.ok) {
                 const applicantCap = mode === "1h" ? 30 : 100;
-                showToast(`Sync started. Fast-tier sources, last ${mode === "1h" ? "1 hour" : "2 hours"} (< ${applicantCap} applicants; ATS boards use 24h)...`);
+                showToast(`Sync started. All enabled sources, last ${mode === "1h" ? "1 hour" : "2 hours"} (< ${applicantCap} applicants when reported)...`);
                 elements.syncDrawer.classList.remove("hidden");
             }
         } catch (err) {
@@ -420,8 +420,8 @@
         elements.syncBtn.disabled = running;
         elements.sync2hBtn.disabled = running;
         elements.syncIcon.classList.toggle("spinning", running);
-        elements.syncBtnLabel.textContent = running ? "Syncing..." : "Fetch < 1h / < 30 applicants";
-        elements.sync2hBtn.textContent = running ? "Syncing..." : "Fetch < 2h";
+        elements.syncBtnLabel.textContent = running ? "Syncing..." : "Fetch < 1h / < 30 apps";
+        elements.sync2hBtn.textContent = running ? "Syncing..." : "Fetch < 2h / < 100 apps";
         elements.syncIndicator.className = running ? "sync-indicator running" : "sync-indicator idle";
         elements.syncStatusText.textContent = running ? "Sync in progress" : "Idle";
         updateCountdown();
