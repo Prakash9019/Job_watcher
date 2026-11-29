@@ -217,7 +217,10 @@ class StateStore:
                 "match_score", "applicants", "applicants_display", "tags", "ct_hash",
             ):
                 value = job.get(field)
-                if value not in (None, "") and rec.get(field) in (None, ""):
+                if value not in (None, "") and (
+                    rec.get(field) in (None, "")
+                    or (field == "date_status" and rec.get(field) == "unknown" and value != "unknown")
+                ):
                     rec[field] = value
             return
         self.records[key] = {
