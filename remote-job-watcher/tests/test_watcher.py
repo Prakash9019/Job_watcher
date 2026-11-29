@@ -509,3 +509,18 @@ def test_state_store_preserves_posted_metadata_for_consolidation(tmp_path):
     assert rec["location"] == "India"
     assert rec["applicants"] == 12
     assert rec["tags"] == ["Python", "Backend"]
+
+
+def test_state_store_backfills_missing_publication_metadata(tmp_path):
+    path = tmp_path / "state" / "seen_jobs.json"
+    st = StateStore(path)
+    j = job(title="Python Developer", company="Acme", location="India",
+            posted=ago(minutes=45), external_id=99)
+    st.mark_seen(j)
+    st.records["remoteok:id:99"].pop("posted_at", None)
+    st.records["remoteok:id:99"].pop("location", None)
+    st.mark_seen(j)
+
+    rec = st.records["remoteok:id:99"]
+    assert rec["posted_at"] == j["posted_at"]
+    assert rec["location"] == "India"
