@@ -645,3 +645,43 @@ def test_jobspy_retrieval_rounds_up_then_local_filter_applies_exact_window(setti
     assert jobs == []
     assert len(calls) == 1
     assert calls[0]["hours_old"] == 2
+
+
+def test_himalayas_fetch_paginates_and_deduplicates(settings):
+    calls = []
+
+    def fake_get_json(url, settings_arg, **kwargs):
+        offset = kwargs["params"]["offset"]
+        calls.append(offset)
+        start = 0 if offset == 0 else 0
+        count = 20 if offset == 0 else 2
+        items = [
+            {
+                "guid": f"himalayas-{start + n}",
+                "title": "Python Backend Engineer",
+                "companyName": f"Company {start + n}",
+                "url": f"https://himalayas.app/jobs/{start + n}",
+                "createdAt": "2026-10-03T11:30:00Z",
+                "location": "India",
+            }
+            for n in range(count)
+        ]
+        if offset == 20:
+            items[0] = {
+                "guid": "himalayas-0",
+                "title": "Python Backend Engineer",
+                "companyName": "Company 0",
+                "url": "https://himalayas.app/jobs/0",
+                "createdAt": "2026-10-03T11:30:00Z",
+                "location": "India",
+            }
+            items[1]["guid"] = "himalayas-20"
+            items[1]["url"] = "https://himalayas.app/jobs/20"
+        return {"jobs": items}
+
+    with mock.patch("sources.himalayas_source.http_client.get_json", side_effect=fake_get_json):
+        jobs = himalayas_source.fetch(settings, _CTX)
+
+    assert calls == [0, 20]
+    assert len(jobs) == 21
+    assert len({job["url"] for job in jobs}) == 21
