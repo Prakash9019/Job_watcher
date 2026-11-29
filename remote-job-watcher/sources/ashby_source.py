@@ -59,6 +59,7 @@ def fetch(settings, ctx) -> list[dict]:
     boards = load_company_boards(settings.company_boards_file)
     slugs = boards.get("ashby", [])
     if not slugs:
+        ctx.log(f"  Ashby is not configured: no company slugs found in {settings.company_boards_file}.")
         return []
     jobs, errors = {}, []
     for slug in slugs:
