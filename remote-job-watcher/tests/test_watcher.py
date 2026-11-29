@@ -11,7 +11,7 @@ import http_client
 import job_watcher
 import output
 from models import canonical_url, job_key, make_job, parse_datetime
-from sources import (greenhouse_source, himalayas_source, hn_source, jobicy_source, lever_source,
+from sources import (ashby_source, greenhouse_source, himalayas_source, hn_source, jobicy_source, lever_source,
                      linkedin_source, remoteok_source, remotive_source, wwr_source, yc_source)
 from state_store import StateStore
 
