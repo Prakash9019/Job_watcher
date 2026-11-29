@@ -106,7 +106,7 @@ def run_sync_worker(mode: str = "1h"):
         sys.executable,
         str(ROOT_DIR / "snipe.py"),
         "--minutes", str(freshness),
-         "--max-applicants", str(max_applicants),
+        "--max-applicants", str(max_applicants),
         "--tier", "all",
         "--output", str(ROOT_DIR / f"CONSOLIDATED_JOBS_{freshness}M.md"),
     ]
