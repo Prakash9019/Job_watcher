@@ -188,15 +188,92 @@ flowchart TD
 
 ---
 
-## 7. Dashboard Manual Sync Presets
+## 7. Unified All-Source 1h / 2h Delivery Plan (Single Source of Truth)
 
-- The manual dashboard buttons execute `snipe.py --tier fast` with selected 60-minute and 120-minute windows.
-- LinkedIn, Indeed and Naukri use the selected window. Greenhouse, Lever and Ashby retain the 24-hour ATS lookback because the documented baseline found no Stage-2 ATS survivors with a strict 60-minute ATS cutoff.
-- The first preset uses a strict applicant cap of fewer than 30; the second uses fewer than 100 applicants. These are two alternative sync presets, not a result-count truncation.
-- The two presets share unified state and deduplication to avoid re-announcing jobs when the broader 2-hour preset runs after the 1-hour preset.
-- LinkedIn guest pagination/detail caps were raised from 3 pages / 15 descriptions to 8 pages / 30 descriptions. The adapter now prefers LinkedIn's relative age label over its date-only attribute; date-only timestamps are not accepted for 60m/120m presets. The randomized per-detail delay is retained to reduce burst traffic.
-- `company_boards.json` is deliberately git-ignored; the tracked example contains placeholders only. Greenhouse, Lever and Ashby return no jobs when this local file has no board IDs. Their adapters and dashboard now log/mark that state as not configured rather than a source failure.
-- Search result volume is still bounded by provider APIs, query breadth, page caps and rate limits; the dashboard surfaces source counts and failures rather than promising parity with LinkedIn's signed-in Jobs UI.
+**Goal:** Remove the Fast/Slow distinction from manual discovery. Every enabled, registered source is queried on every manual 1h or 2h run. The same strict publication-age window and the same applicant threshold apply to every source. A provider may return zero results because it has no new postings or has a technical access limitation; do not relax the age window to make the count look better.
+
+### 7.1 Manual sync contract
+
+| Preset | Publication age | Applicant cap | Sources |
+|---|---:|---:|---|
+| Ultra-fresh | 60 minutes | fewer than 30 where count is available | Every enabled, registered adapter |
+| Recent | 120 minutes | fewer than 100 where count is available | Every enabled, registered adapter |
+
+- The backend must pass `--minutes 60/120`, `--max-applicants 30/100`, and `--tier all`.
+- Company ATS boards do **not** get a hidden 24-hour exception. Their posts outside the requested window are dropped with a Freshness reason.
+- Existing `fast` and `slow` labels may remain for backwards-compatible diagnostics, but the dashboard never uses either tier.
+- Unknown publication timestamps are never treated as verified fresh. They are surfaced as `unknown_date` telemetry and excluded from strict 1h/2h results.
+- Unknown applicant counts are allowed through discovery so that good postings from sources without applicant data are not lost; they must be displayed as `Unknown / unverified`, never represented as below the threshold. A strict verified-applicant-only toggle can be added later without changing the core fetch.
+- Deduplication uses the same persistent state across both buttons; changing from 1h to 2h must not create duplicate alerts.
+
+### 7.2 Source-by-source implementation and completion criteria
+
+| Source | Retrieval plan for both presets | Known limitation / correct zero-result interpretation | Done when |
+|---|---|---|---|
+| LinkedIn | Guest job search; preserve relative-age labels; sort newest-first; paginate within conservative limits; hydrate details only for Stage-1 survivors | Guest endpoint is not the signed-in Jobs UI, and may rate-limit (429/999); page caps limit coverage | 60m/120m parsed timestamps are honoured, page/detail limits and failures appear in telemetry |
+| Indeed | JobSpy search terms with coarse `hours_old` retrieval, then exact local minute filter | JobSpy accepts whole-hour freshness, so local minute filtering is authoritative; no results may simply mean none in window | Exact local 60m/120m gate has tests; no older result leaks through |
+| Naukri | JobSpy India search terms; exact local minute filter | Cloudflare 406/reCAPTCHA can block automation; do not bypass interactive security challenges | Failure reason is visible, adapter does not block other sources |
+| Greenhouse | Every configured public board token; parse `updated_at`; exact 60m/120m filter | ATS listings are not necessarily published every hour; no 24h fallback is allowed | Board list is configured, date-aware filter and board-level errors are visible |
+| Lever | Every configured public site; parse `createdAt`; exact 60m/120m filter | Sparse updates; no 24h fallback | Same as above |
+| Ashby | Every configured public board slug; parse posting creation timestamp; exact 60m/120m filter | Requires local board slug configuration | Board list is configured, date-aware filter and board-level errors are visible |
+| Hacker News | Find the current “Who is hiring?” thread, paginate Algolia comments, parse each top-level comment and use `created_at_i` | Threads are monthly; only comments posted in the current thread within 60m/120m qualify. Page through all relevant comments instead of stopping at the first 200 | Pagination, parent-id filtering, timestamp filtering and no-duplicate tests pass |
+| Y Combinator | Fetch all configured public Work at a Startup role pages; use `createdAt` | Some listings may omit creation dates or the page data shape can change | Date quality and page failure telemetry are shown; unknown-date posts excluded from strict presets |
+| Remote OK | Public JSON API; use source `date/epoch` | Provider may have no posting in the last two hours; never widen the window to 24h/7d | Exact minute filtering tested; empty is a valid outcome |
+| Remotive | Public API; use `publication_date` | API may impose publication delay and cap result count; an older newest post correctly yields zero | Exact minute filtering tested; provider delay/cap disclosed |
+| Himalayas | Paginate public jobs API; use source publication timestamp | API page size/order may limit how far back a scan reaches | Pagination de-duplicates URLs and exact freshness filter is tested |
+| Jobicy | Query supported API categories/geos; use `pubDate` | Public API result limits and location filters can reduce coverage | Exact freshness gate; per-query errors and count telemetry |
+| We Work Remotely | Poll all engineering RSS categories; use RFC822 `pubDate` | RSS is only as timely as the publisher feed | Parse timestamps and exact freshness gate; one feed failure does not kill others |
+
+### 7.3 Common ingestion and filtering contract
+
+1. Source adapters return normalized jobs with `source`, `external_id`, canonical `url`, `title`, `company`, `location`, `posted_at`, `posted_at_display`, `applicants`, `applicants_display`, `description`, `tags`, and `date_status`.
+2. Retrieval optimizations may use source-native coarse windows, but **the local minute-precision freshness evaluator is authoritative for every source**.
+3. Freshness buckets: `fresh`, `old`, `unknown`. Only `fresh` passes a strict 1h/2h preset. Date-only and absent timestamps are unknown for these presets.
+4. Stage 1 title filters reject internships, senior titles and excluded technologies before expensive detail work.
+5. Stage 2 verifies exact age, location eligibility, experience, excluded skills, applicant cap when known, resume match and score.
+6. Applicant counts are source-specific. Preserve the numeric count if known; otherwise preserve the explicit unknown state.
+7. Use one persistent state store for all sources. Keep provider publication time distinct from `first_seen_at`.
+8. Report per source: enabled/configured state, query started, raw fetched, known/fresh/old/unknown timestamp counts, after Stage 1, after Stage 2, applicant-known/unverified/rejected counts, new, previously seen, failed, and failure reason.
+
+### 7.4 Dashboard / operations
+
+- Button 1 starts a 60-minute all-source scan with applicant threshold 30.
+- Button 2 starts a 120-minute all-source scan with applicant threshold 100.
+- Both buttons are disabled while a run is active; mode, cutoff, and cap are included in the API response and sync status.
+- Scheduler remains a separate 24-hour archival refresh. It must not be confused with a manual sniper run.
+- Source-level UI must distinguish `disabled`, `not_configured`, `querying`, `success`, `zero_results`, `failed`, and `unknown_data`.
+- Store a run identifier and started/finished timestamps; keep bounded logs and last-run counters.
+- Never mark a source as complete just because the whole process exited 0; parse actual per-source results/errors.
+
+### 7.5 Test and CI gates
+
+- Unit tests for every adapter's timestamp parsing and missing/invalid timestamps.
+- HN pagination tests: multiple pages, same-thread comments only, duplicate IDs, cutoff boundary and stopping when pages are exhausted.
+- Cross-source parametrized freshness tests at 59/60/61 minutes and 119/120/121 minutes.
+- Applicant boundary tests at cap-1, cap and cap+1; unknown applicant count remains explicitly unverified.
+- Tests for one source failing while every other source continues.
+- Dashboard API tests for both modes, invalid modes, no overlapping runs, and all enabled sources passed to the worker.
+- End-to-end mocked sync verifies the frontend mode -> API -> CLI -> adapter -> filter -> state -> consolidated view.
+- Add GitHub Actions workflow for Python test suite and syntax checks; require green checks before merge.
+- Run all tests in the repository's pinned Python environment before declaring completion.
+
+### 7.6 Definition of Done
+
+The implementation is **DONE** only when:
+- [ ] Both dashboard buttons query every enabled/registered adapter.
+- [ ] Every source uses exactly the selected 60m/120m publication-age cutoff; no hidden slow tier or ATS grace period remains.
+- [ ] HN paginates the active hiring thread and produces timestamp-accurate top-level posts.
+- [ ] All available source dates and applicant counts are preserved; unknown fields are never misrepresented as verified.
+- [ ] Every adapter has parsing, freshness and failure-isolation tests.
+- [ ] Per-source telemetry clearly explains why results were absent or dropped.
+- [ ] The all-source dashboard flow is covered by integration tests.
+- [ ] CI passes and a real manual 1h and 2h run has been observed.
+- [ ] Company ATS configuration exists for the intended companies; inaccessible sources are marked as such rather than silently counted as zero.
+- [ ] PR is merged and main branch deployment/run instructions match the implemented behavior.
+
+**Not a completion condition:** forcing every platform to return jobs in every scan. If a source has no jobs with publication times inside the requested window, the correct result is zero. If a provider blocks or delays public retrieval, record the limitation; do not falsify freshness.
+
+---
 
 ## 8. Phase 2 Improvement Backlog
 
