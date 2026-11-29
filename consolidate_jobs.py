@@ -118,7 +118,9 @@ def is_job_eligible(job: dict) -> tuple[bool, str]:
 
 
 def parse_job_timestamp(job: dict) -> float:
-    """Returns unix epoch timestamp in seconds, or 0.0 if completely unparseable."""
+    """Return epoch seconds; date-only timestamps are unknown to minute-window views."""
+    if job.get("date_status") == "date_only":
+        return 0.0
     p = str(job.get("posted_at", "")).strip().lower()
     if not p or p in ("unknown", "none", "nan", ""):
         if job.get("discovered_at"):
@@ -158,7 +160,7 @@ def get_job_age_hours(job: dict) -> float:
     return max(0.0, diff_sec / 3600.0)
 
 
-def add_job(source, title, company, location, posted_at, url, score=None, discovered_at=None, applicants=None, applicants_display=""):
+def add_job(source, title, company, location, posted_at, url, score=None, discovered_at=None, applicants=None, applicants_display="", date_status=None):
     if not url or not str(url).startswith("http"):
         return
     url_clean = str(url).strip().rstrip("/")
@@ -171,6 +173,7 @@ def add_job(source, title, company, location, posted_at, url, score=None, discov
         "company": str(company or "Unknown").strip(),
         "location": str(location or "").strip() or "Not stated",
         "posted_at": str(posted_at or "").strip() or "Unknown",
+        "date_status": str(date_status or "unknown"),
         "match_score": score if score not in (None, "", "None") else "n/a",
         "discovered_at": str(discovered_at or "").strip() or NOW.isoformat()[:19],
         "url": url_clean,
@@ -191,6 +194,8 @@ def add_job(source, title, company, location, posted_at, url, score=None, discov
             existing["location"] = str(location).strip()
         if existing["posted_at"] == "Unknown" and posted_at:
             existing["posted_at"] = str(posted_at).strip()
+        if existing.get("date_status") in (None, "unknown") and date_status:
+            existing["date_status"] = date_status
         if existing["match_score"] == "n/a" and score not in (None, "", "None"):
             existing["match_score"] = score
         if existing["applicants"] is None and applicants is not None:
@@ -208,7 +213,7 @@ def load_all_sources():
                 for r in items:
                     add_job(r.get("source"), r.get("title"), r.get("company"), r.get("location"),
                             r.get("posted_at"), r.get("url"), r.get("match_score"), r.get("discovered_at"),
-                            r.get("applicants"), r.get("applicants_display", ""))
+                            r.get("applicants"), r.get("applicants_display", ""), r.get("date_status"))
         except Exception as e:
             print(f"Warning reading {p0}: {e}")
 
@@ -254,7 +259,8 @@ def load_all_sources():
             for k, v in data.items():
                 if isinstance(v, dict):
                     add_job(v.get("source"), v.get("title"), v.get("company"), v.get("location"),
-                            v.get("posted_at"), v.get("url"), v.get("match_score"), v.get("first_seen_at"))
+                            v.get("posted_at"), v.get("url"), v.get("match_score"), v.get("first_seen_at"),
+                            v.get("applicants"), v.get("applicants_display", ""), v.get("date_status"))
         except Exception as e:
             print(f"Warning reading {p4}: {e}")
 
