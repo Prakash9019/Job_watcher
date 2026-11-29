@@ -507,6 +507,7 @@ def test_state_store_preserves_posted_metadata_for_consolidation(tmp_path):
     rec = json.loads(path.read_text(encoding="utf-8"))["remoteok:id:42"]
     assert rec["posted_at"] == j["posted_at"]
     assert rec["posted_at_display"] == "17 minutes ago"
+    assert rec["date_status"] == j["date_status"]
     assert rec["location"] == "India"
     assert rec["applicants"] == 12
     assert rec["tags"] == ["Python", "Backend"]
