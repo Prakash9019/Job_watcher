@@ -189,6 +189,9 @@ def score_job(job: dict, settings, now=None) -> int:
 def freshness(job: dict, settings, now=None) -> str:
     """'fresh' | 'old' | 'unknown'. Never invents a date for jobs without one."""
     dt, date_only = parse_datetime(job.get("posted_at"))
+    # make_job serializes date-only values as midnight ISO timestamps; retain
+    # their original precision through the explicit metadata flag.
+    date_only = date_only or job.get("date_status") == "date_only"
     if dt is None:
         return "unknown"
     now = now or datetime.now(timezone.utc)
