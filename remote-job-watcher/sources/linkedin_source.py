@@ -34,13 +34,23 @@ def parse_jobs(html: str) -> list[dict]:
             continue
         job_id = m.group(1)
         app_cnt, app_disp = parse_applicants(chunk)
+        posted = _first(r'<time[^>]*datetime="([^"]+)"', chunk) or None
+        relative_age = _first(r'<time[^>]*>(.*?)</time>', chunk)
+        if relative_age and re.search(
+            r"\\b(?:just now|today|yesterday|\\d+\\s*(?:minute|hour|day|week)s?\\s+ago)\\b",
+            relative_age,
+            re.IGNORECASE,
+        ):
+            # LinkedIn's datetime attribute is often date-only. Prefer the
+            # human-readable relative age so a 60m/120m filter has hour precision.
+            posted = relative_age
         job = make_job(
             NAME,
             title=_first(r'class="base-search-card__title">\s*(.*?)\s*</h3>', chunk),
             company=_first(r'class="base-search-card__subtitle">\s*(?:<a[^>]*>)?\s*(.*?)\s*(?:</a>|</h4>)', chunk),
             url=f"https://www.linkedin.com/jobs/view/{job_id}/",
             location=_first(r'class="job-search-card__location">\s*(.*?)\s*</span>', chunk),
-            posted=_first(r'<time[^>]*datetime="([^"]+)"', chunk) or None,
+            posted=posted,
             external_id=job_id,
             applicants=app_cnt,
             applicants_display=app_disp,
