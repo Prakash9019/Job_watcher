@@ -16,7 +16,8 @@ def test_dashboard_home(client):
     response = client.get("/")
     assert response.status_code == 200
     assert b"Job Watcher" in response.data
-    assert b"Sync Now" in response.data
+    assert b"Fetch &lt; 1h / &lt; 30 results" in response.data
+    assert b"Fetch &lt; 2h" in response.data
     assert b"Last 24 Hours" in response.data
     assert b"Last 3" in response.data
 
@@ -81,3 +82,18 @@ def test_prevent_concurrent_sync(client):
         assert start_sync_if_not_running() is False
     finally:
         sync_lock.release()
+
+
+def test_sync_rejects_unknown_mode(client):
+    response = client.post("/api/sync", json={"mode": "24h"})
+    assert response.status_code == 400
+    assert response.get_json()["status"] == "invalid_mode"
+
+
+def test_sync_mode_is_passed_to_worker(monkeypatch, client):
+    import dashboard
+    calls = []
+    monkeypatch.setattr(dashboard, "start_sync_if_not_running", lambda mode="1h": calls.append(mode) or True)
+    response = client.post("/api/sync", json={"mode": "2h"})
+    assert response.status_code == 200
+    assert calls == ["2h"]
