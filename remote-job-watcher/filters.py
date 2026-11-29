@@ -190,7 +190,11 @@ def freshness(job: dict, settings, now=None) -> str:
         return "unknown"
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=settings.freshness_minutes)
-    if date_only:  # day precision only: compare whole days
+    if date_only:
+        # A calendar date cannot establish that a job is younger than 24 hours.
+        # Never pass day-only timestamps into the 60m/120m sniper presets.
+        if settings.freshness_minutes < 1440:
+            return "unknown"
         return "fresh" if dt.date() >= cutoff.date() else "old"
     return "fresh" if dt >= cutoff else "old"
 
