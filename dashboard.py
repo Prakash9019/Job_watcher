@@ -116,7 +116,7 @@ def run_sync_worker(mode: str = "1h"):
     try:
         _log_line(
             f"Starting fast-tier sync: {freshness}m high-velocity freshness, "
-            "ATS 24h, applicant threshold <100."
+            f"ATS 24h, applicant threshold <{max_applicants}."
         )
         process = subprocess.Popen(
             command,
@@ -372,10 +372,12 @@ def get_jobs():
     jobs_4h = load_json_file(CONSOLIDATED_4H_PATH)
     jobs_2h = load_json_file(CONSOLIDATED_2H_PATH)
 
-    by_source = {}
-    for job in all_jobs:
-        source = job.get("source", "Unknown")
-        by_source[source] = by_source.get(source, 0) + 1
+    def count_by_source(jobs):
+        counts = {}
+        for job in jobs:
+            source = job.get("source", "Unknown")
+            counts[source] = counts.get(source, 0) + 1
+        return counts
 
     return jsonify({
         "all_jobs": all_jobs,
@@ -387,7 +389,10 @@ def get_jobs():
             "total_24h": len(jobs_24h),
             "total_4h": len(jobs_4h),
             "total_2h": len(jobs_2h),
-            "by_source_all": by_source,
+            "by_source_all": count_by_source(all_jobs),
+            "by_source_24h": count_by_source(jobs_24h),
+            "by_source_4h": count_by_source(jobs_4h),
+            "by_source_2h": count_by_source(jobs_2h),
         },
     })
 
