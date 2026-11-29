@@ -315,7 +315,8 @@ def test_linkedin_parse_and_experience():
     jobs = linkedin_source.parse_jobs(LI_HTML)
     assert [j["external_id"] for j in jobs] == ["123", "456"]
     assert jobs[0]["title"] == "React Developer" and jobs[0]["company"] == "Acme"
-    assert jobs[0]["url"] == "https://www.linkedin.com/jobs/view/123" and jobs[0]["date_status"] == "date_only"
+    assert jobs[0]["url"] == "https://www.linkedin.com/jobs/view/123" and jobs[0]["date_status"] == "known"
+    assert jobs[0]["posted_at_display"] == "1 hour ago"
     assert linkedin_source.description_requires_more_experience("needs 5+ years", 2)
     assert not linkedin_source.description_requires_more_experience("1-3 years", 2)
     assert not linkedin_source.description_requires_more_experience("2 years", 2)
@@ -524,3 +525,14 @@ def test_state_store_backfills_missing_publication_metadata(tmp_path):
     rec = st.records["remoteok:id:99"]
     assert rec["posted_at"] == j["posted_at"]
     assert rec["location"] == "India"
+
+
+def test_date_only_postings_are_unknown_for_sniper_windows(settings):
+    from filters import freshness
+    date_only_job = job(posted="2026-11-29")
+    settings.freshness_minutes = 60
+    assert freshness(date_only_job, settings, NOW) == "unknown"
+    settings.freshness_minutes = 120
+    assert freshness(date_only_job, settings, NOW) == "unknown"
+    settings.freshness_minutes = 1440
+    assert freshness(date_only_job, settings, NOW) == "fresh"
