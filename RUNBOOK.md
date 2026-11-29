@@ -28,11 +28,11 @@ To work inside the activated virtual environment in PowerShell:
 You do **not** even need to activate the environment or switch directories. You can run any watcher or dashboard directly from the project root (`C:\Users\HI\Job_watcher`):
 
 ```powershell
-# 1. Ultra-Fresh Sniping (< 1 Hour LinkedIn, 24h ATS, < 100 Applicants, Zero Internships, No .NET/C#)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --ats-hours 24 --max-applicants 100
+# 1. All-source ultra-fresh scan (< 60 minutes, < 30 applicants when reported)
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 60 --max-applicants 30 --tier all
 
-# 2. 30-Minute Ultra-Sniping with < 50 Applicants
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 30 --ats-hours 12 --max-applicants 50
+# 2. All-source recent scan (< 120 minutes, < 100 applicants when reported)
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 120 --max-applicants 100 --tier all
 
 # 3. Launch Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
 & ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
