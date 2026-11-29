@@ -188,7 +188,15 @@ flowchart TD
 
 ---
 
-## 7. Phase 2 Improvement Backlog
+## 7. Dashboard Manual Sync Presets
+
+- The manual dashboard buttons execute `snipe.py --tier fast` with selected 60-minute and 120-minute windows.
+- LinkedIn, Indeed and Naukri use the selected window. Greenhouse, Lever and Ashby retain the 24-hour ATS lookback because the documented baseline found no Stage-2 ATS survivors with a strict 60-minute ATS cutoff.
+- The first preset label communicates the requested under-30 visible-result preference, while the current candidate applicant constraint remains under 100. The fetch does not truncate matching jobs to 30.
+- The two presets share unified state and deduplication to avoid re-announcing jobs when the broader 2-hour preset runs after the 1-hour preset.
+- Search result volume is still bounded by provider APIs, page limits and rate limits; UI source counts and errors are shown rather than promising complete coverage.
+
+## 8. Phase 2 Improvement Backlog
 
 1. **Company Board Expansion:**
    - Expand `remote-job-watcher/config/company_boards.json` to 50+ curated high-hiring tech companies across Greenhouse, Lever, and Ashby in India and remote.
