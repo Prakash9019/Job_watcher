@@ -77,7 +77,7 @@ Open your browser and navigate to:
 - **Last 1–2 Hours Tab**: Ultra-fresh postings published in the last 1–2 hours (with live green pulse).
 - **< 100 Apps Filter**: Instant toggle to show only postings with under 100 applications (early applicants).
 - **Next Auto-Sync Countdown**: Real-time ticker in the top navbar showing the countdown to the next scheduled run (e.g. `Next auto-sync: in 4m 12s`).
-- **Sync Now Button**: Triggers an immediate manual scan on-demand without waiting for the next 5-minute interval.
+- **1h / 2h Sync Buttons**: Both buttons query every enabled, registered source. The 1h preset uses a strict 60-minute publication-age cutoff and applicant cap of 30 when known; the 2h preset uses 120 minutes and cap 100 when known. There is no slow tier or 24-hour ATS exception in manual runs.
 - **Automatic Live Refresh**: Dashboard reloads fresh listings automatically upon completion of any scheduled or manual sync.
 - **Logs Button**: Expands the live terminal output and platform status drawer.
 
@@ -91,9 +91,10 @@ Open your browser and navigate to:
 
 ### Architecture Highlights
 
-1. **Two-Tier Source Separation**:
-   - **Fast Tier (Sniping on 30–60 min loops)**: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby. Supports real-time Date Descending (`sortBy=DD`) and native 1-hour time filters (`f_TPR=r3600`, `hours_old=1`).
-   - **Slow Tier (Background on 6–12 hr loops)**: Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN. Low posting frequency, reserved for broader checks.
+1. **Unified All-Source Retrieval**:
+   - Every manual 1h/2h run queries all enabled, registered adapters: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby, Himalayas, Remote OK, Remotive, Jobicy, We Work Remotely, YC and Hacker News.
+   - Every source is evaluated against the same exact publication-age cutoff. JobSpy's whole-hour request option is only a coarse retrieval optimization; the local minute-precision filter is authoritative. ATS boards receive no wider freshness allowance.
+   - Hacker News paginates the current “Who is hiring?” thread, selects top-level comments only and uses each comment's `created_at_i`. Unknown posting dates are excluded from strict freshness results.
 2. **Two-Stage Deterministic Filtering**:
    - **Stage 1 (Card Level - 0 Network Requests)**: Instantly drops titles matching internships (`intern`, `trainee`, `apprentice`, `campus`), seniority (`senior`, `lead`, `principal`, `staff`, `manager`), or excluded stacks (`.net`, `c#`, `php`, `angular`, `flutter`, `salesforce`, `sap`, `qa`). Legitimate 0–2 YoE roles mentioning `"fresher"` are safely preserved.
    - **Stage 2 (Detail Level)**: Evaluates description using deterministic regex (`SENIOR_EXP_PATTERN` & `JUNIOR_OVERRIDE_PATTERN`) anchored to requirement keywords (`minimum`, `at least`, `with`, `requires`, `needs`) so company bios ("10+ years in business") don't falsely reject 0–2 YoE roles. Parses live applicant counts to reject `>= 100 applicants`.
@@ -107,20 +108,20 @@ Open your browser and navigate to:
 ### Sniping Commands
 
 ```powershell
-# Standard 1-Hour Snipe (< 100 Applicants, Fast Tier, ATS 24h)
-python snipe.py --minutes 60 --ats-hours 24 --max-applicants 100
+# Every enabled source, strict < 60 minutes, applicant cap 30 when known
+python snipe.py --minutes 60 --max-applicants 30 --tier all
 
-# 30-Minute Ultra-Sniping (< 50 Applicants, ATS 12h)
-python snipe.py --minutes 30 --ats-hours 12 --max-applicants 50
+# Every enabled source, strict < 120 minutes, applicant cap 100 when known
+python snipe.py --minutes 120 --max-applicants 100 --tier all
 
-# Continuous 30-Minute Polling Loop
-python snipe.py --minutes 60 --ats-hours 24 --max-applicants 100 --loop --interval 1800
+# Continuous all-source polling loop
+python snipe.py --minutes 60 --max-applicants 30 --tier all --loop --interval 1800
 
 # Run specific sources only
 python snipe.py --sources linkedin,naukri,ashby --minutes 60
 
-# Run all tiers (fast + slow)
-python snipe.py --tier all --minutes 120 --ats-hours 24
+# Manual all-source run (same freshness cutoff for every source)
+python snipe.py --tier all --minutes 120 --max-applicants 100
 ```
 
 ### Outputs
@@ -346,15 +347,15 @@ In `remote-job-watcher/config.py`:
 
 ## 5. Troubleshooting & Platform Notes
 
-### Why Did Remote OK or Remotive Return 0 Jobs in a 24-Hour Scan?
-- **Remote OK**: Their public API has 98 total jobs, but only publishes 2–3 developer jobs per week. Its newest listing is currently ~55 hours old. In a strict `< 24h` scan, it returns 0. To see Remote OK jobs, run with `--freshness 10080` (7 days).
-- **Remotive**: Their free API (`api/remote-jobs`) is hard-capped at 16 jobs total and enforces a 24-hour publication delay. Their newest software development posting is ~5 days old.
+### Why Can Remote OK or Remotive Return 0 Jobs in a 1-Hour / 2-Hour Scan?
+- **Remote OK**: The public API can have a long gap between new listings. If its newest software role is older than the selected 60m/120m cutoff, the correct result is zero. Do not widen the manual window to 24h or 7d just to populate the dashboard.
+- **Remotive**: The free API may cap its results or delay publication. If no returned posting is inside the requested 60m/120m window, report zero fresh results and keep the API limitation visible.
 
-### Why Are Glassdoor, Google Jobs, and Naukri Disabled?
+### Why Can Some Job Boards Fail or Return Zero?
 - **Naukri**: Enforces Cloudflare 406 CAPTCHA on automated requests.
 - **Glassdoor**: Returns HTTP 400 location parsing errors for regions outside the US without paid proxies.
 - **Google Jobs**: Google changed its asynchronous SERP callback format.
-- *Glassdoor and Google are disabled in `config.py` (`"glassdoor": False, "google": False`) so they do not slow down your active watchers. Naukri is enabled and supported in Fast Tier.*
+- Glassdoor and Google Jobs are disabled in `config.py` (`"glassdoor": False, "google": False`). Naukri remains enabled and is queried in every all-source run, but Cloudflare 406/reCAPTCHA can block automated retrieval.
 
 ### Rate Limiting / 429 Client Errors
 - LinkedIn guest searches occasionally receive HTTP 429 when polling rapidly. The watcher includes automated exponential backoff (`retrying in 3s...`) and continues gracefully without crashing.
