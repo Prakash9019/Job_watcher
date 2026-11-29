@@ -28,6 +28,7 @@
     // DOM Elements
     const elements = {
         syncBtn: document.getElementById("syncBtn"),
+        sync2hBtn: document.getElementById("sync2hBtn"),
         syncBtnLabel: document.getElementById("syncBtnLabel"),
         syncIcon: document.querySelector(".icon-refresh"),
         syncIndicator: document.getElementById("syncIndicator"),
@@ -388,19 +389,24 @@
     }
 
     // Synchronization Handling
-    async function startManualSync() {
+    async function startManualSync(mode = "1h") {
         if (state.isSyncing) return;
 
-        setSyncingUI(true);
+        setSyncingUI(true, mode);
 
         try {
-            const res = await fetch("/api/sync", { method: "POST" });
+            const res = await fetch("/api/sync", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ mode })
+            });
             const data = await res.json();
 
             if (res.status === 409) {
                 showToast("A sync task is already actively executing.");
             } else if (res.ok) {
-                showToast("Sync started. Polling all 11 platforms (< 24h)...");
+                const applicantCap = mode === "1h" ? 30 : 100;
+                showToast(`Sync started. All enabled sources, last ${mode === "1h" ? "1 hour" : "2 hours"} (< ${applicantCap} applicants when reported)...`);
                 elements.syncDrawer.classList.remove("hidden");
             }
         } catch (err) {
@@ -409,11 +415,13 @@
         }
     }
 
-    function setSyncingUI(running) {
+    function setSyncingUI(running, mode = "1h") {
         state.isSyncing = running;
         elements.syncBtn.disabled = running;
+        elements.sync2hBtn.disabled = running;
         elements.syncIcon.classList.toggle("spinning", running);
-        elements.syncBtnLabel.textContent = running ? "Syncing..." : "Sync Now";
+        elements.syncBtnLabel.textContent = running ? "Syncing..." : "Fetch < 1h / < 30 apps";
+        elements.sync2hBtn.textContent = running ? "Syncing..." : "Fetch < 2h / < 100 apps";
         elements.syncIndicator.className = running ? "sync-indicator running" : "sync-indicator idle";
         elements.syncStatusText.textContent = running ? "Sync in progress" : "Idle";
         updateCountdown();
@@ -548,7 +556,8 @@
         renderJobs();
     });
 
-    elements.syncBtn.addEventListener("click", startManualSync);
+    elements.syncBtn.addEventListener("click", () => startManualSync("1h"));
+    elements.sync2hBtn.addEventListener("click", () => startManualSync("2h"));
 
     elements.toggleLogsBtn.addEventListener("click", () => {
         elements.syncDrawer.classList.toggle("hidden");

@@ -8,13 +8,13 @@ Optimized for:
   - Zero internships (no trainees, interns, freshers, co-op)
   - Zero excluded technologies (.NET, C#, PHP, Angular, Flutter, Ruby, Salesforce, QA, etc.)
   - Two-stage deterministic filtering (zero paid LLM/API keys required)
-  - Fast-Tier scraping (LinkedIn, Naukri, Indeed, Greenhouse, Lever)
+  - All enabled adapters (LinkedIn, Naukri, Indeed, ATS boards, HN, YC and remote boards)
 
 Usage:
-  python snipe.py                               # Fast tier, 60m freshness, <100 applicants
+  python snipe.py                               # All enabled sources, 60m freshness, <100 applicants
   python snipe.py --minutes 30                  # 30-minute ultra-fresh sniping
   python snipe.py --max-applicants 50           # Early applicants only (< 50)
-  python snipe.py --tier all                    # Run both fast and slow tiers
+  python snipe.py --tier all                    # Run every enabled source
   python snipe.py --sources linkedin,naukri     # Run specific sources
   python snipe.py --loop --interval 1800        # Continuous polling loop
 """
@@ -44,13 +44,13 @@ from jobspy.notifier import notify_new_jobs
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Ultra-fresh (< 1h / < 100 apps) job sniping runner.",
+        description="All-source ultra-fresh job sniping runner.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--minutes", "-m", type=int, default=60, help="Freshness window in minutes for high-velocity sources (LinkedIn, Naukri, Indeed)")
-    p.add_argument("--ats-hours", type=int, default=24, help="Freshness window in hours for company ATS boards (Greenhouse, Lever, Ashby)")
+    p.add_argument("--minutes", "-m", type=int, default=60, help="Exact publication-age window in minutes applied to every enabled source")
+    p.add_argument("--ats-hours", type=int, default=None, help="Deprecated compatibility option; all sources use --minutes")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
-    p.add_argument("--tier", "-t", choices=["fast", "slow", "all"], default="fast", help="Scraping source tier")
+    p.add_argument("--tier", "-t", choices=["all"], default="all", help="All enabled, registered sources are always scanned")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
     p.add_argument("--output", "-o", default="CONSOLIDATED_JOBS_1H.md", help="Markdown output report path")
     p.add_argument("--min-score", type=int, default=30, help="Minimum relevance score")
@@ -70,17 +70,10 @@ def get_active_sources(args, settings) -> list[str]:
             print(f"Warning: Unknown sources ignored: {', '.join(invalid)}")
         return valid
 
-    if args.tier == "fast":
-        names = config.FAST_TIER_SOURCES
-    elif args.tier == "slow":
-        names = config.SLOW_TIER_SOURCES
-    else:
-        names = ALL_SOURCE_NAMES
-
-    return [s for s in names if settings.enabled.get(s, True) and s in reg]
+    # No fast/slow split: every enabled adapter is queried in each freshness run.
+    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, True) and s in reg]
 
 
-ATS_SOURCES = {"greenhouse", "lever", "ashby"}
 STAGE_2_CATEGORIES = ["Freshness", "Location", "Experience", "Skills", "Applicants", "Score"]
 
 
@@ -160,7 +153,7 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
     now = datetime.now(timezone.utc)
 
     print(f"\n[{now.strftime('%Y-%m-%d %H:%M:%S UTC')}] Starting Snipe Cycle")
-    print(f"  Tier: {args.tier.upper()} | Freshness: <= {settings.freshness_minutes}m (ATS Boards: <= {args.ats_hours}h) | Max Apps: < {settings.max_applicants}")
+    print(f"  Sources: {args.tier.upper()} | Strict freshness: <= {settings.freshness_minutes}m for every source | Max Apps: < {settings.max_applicants} when reported")
     print(f"  Active Sources ({len(active_sources)}): {', '.join(active_sources)}\n")
 
     new_matches = []
@@ -176,7 +169,8 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
         source_logs = []
         source_ctx = Context(state=state, log=lambda m: (source_logs.append(str(m)), print(f"  {m}", flush=True)))
 
-        source_settings = settings.with_(freshness_minutes=args.ats_hours * 60) if name in ATS_SOURCES else settings
+        # One exact freshness policy for every adapter. No tier-specific exceptions.
+        source_settings = settings
 
         print(f"--> Querying {name}...", flush=True)
         raw_jobs = []
@@ -299,7 +293,7 @@ def write_markdown_report(new_jobs: list[dict], output_path: Path, args, setting
         f"**Candidate Experience:** 0–2 Years (Strictly no 3+ YoE / Senior / Staff / Lead)  ",
         f"**Internships:** Strictly Zero (All internships & trainees excluded)  ",
         f"**Excluded Tech:** .NET, C#, PHP, Angular, Flutter, Ruby, Salesforce, SAP, QA  ",
-        f"**Tier:** {args.tier.upper()}  ",
+        f"**Sources:** {args.tier.upper()} enabled adapters  ",
         f"**New Matches Found:** {len(new_jobs)}  ",
         f"",
         "---",
@@ -318,7 +312,7 @@ def write_markdown_report(new_jobs: list[dict], output_path: Path, args, setting
             loc = (job.get("location") or "Remote/Not specified").replace("|", "-")
             src = job.get("source", "Unknown")
             posted = job.get("posted_at_display") or "Recent"
-            apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unknown (< 100)")
+            apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unknown / unverified")
             score = job.get("match_score", 0)
             url = job.get("url", "")
             lines.append(f"| {i} | **{comp}** | {role} | {loc} | {src} | {posted} | {apps} | {score} | [Apply Now]({url}) |")
@@ -352,7 +346,7 @@ def print_terminal_results(new_jobs: list[dict], args):
         comp = (job.get("company") or "Unknown")[:20]
         title = (job.get("title") or "Unknown")[:30]
         posted = (job.get("posted_at_display") or "Recent")[:10]
-        apps = (job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "< 100"))[:12]
+        apps = (job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unknown"))[:12]
         url = job.get("url", "")
         print(f"{i:<3} {comp:<22} {title:<32} {posted:<12} {apps:<14} {url}")
 
@@ -371,6 +365,9 @@ def main():
         tier=args.tier,
         min_match_score=args.min_score,
         strict_freshness=True,
+        # The manual all-source preset must not inherit a legacy TIER=fast
+        # environment variable. Source enablement comes from config flags.
+        enabled=dict(config.ENABLED_SOURCES) if not args.sources and args.tier == "all" else settings.enabled,
     )
 
     reg = registry()

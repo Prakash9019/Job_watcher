@@ -98,8 +98,8 @@ LINKEDIN_KEYWORDS = (
     '"Python Developer" OR "FastAPI Developer" OR "AI Engineer"'
 )
 LINKEDIN_EXPERIENCE_LEVEL = "2,3"     # 2=Entry, 3=Associate
-LINKEDIN_MAX_PAGES = 3
-MAX_DESC_FETCHES_PER_CYCLE = 15
+LINKEDIN_MAX_PAGES = 8
+MAX_DESC_FETCHES_PER_CYCLE = 30
 DESC_FETCH_DELAY_RANGE = (2, 4)
 MAX_EXPERIENCE_YEARS = 2
 
@@ -114,9 +114,12 @@ SERVER_FILTERED_SOURCES = {"linkedin", "indeed", "glassdoor", "googlejobs", "nau
 LOCATION_CHECKED_SOURCES = {"remoteok", "remotive", "himalayas", "jobicy", "weworkremotely",
                             "ycombinator", "hackernews", "greenhouse", "lever", "ashby"}
 
-# Sources split into High-Velocity Sniping (Fast Tier) and Background (Slow Tier)
+# Legacy source groups retained only for compatibility with non-sniper diagnostics.
+# The snipe runner and dashboard do not use a fast/slow split: all enabled,
+# registered sources are scanned under the same selected publication-age window.
 FAST_TIER_SOURCES = ["linkedin", "naukri", "indeed", "greenhouse", "lever", "ashby"]
 SLOW_TIER_SOURCES = ["himalayas", "remoteok", "remotive", "wwr", "jobicy", "yc", "hn"]
+ALL_FRESHNESS_SOURCES = FAST_TIER_SOURCES + SLOW_TIER_SOURCES
 
 ENABLED_SOURCES = {
     "linkedin": True, "naukri": True, "indeed": True, "greenhouse": True, "lever": True, "ashby": True,

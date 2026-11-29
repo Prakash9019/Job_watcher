@@ -11,8 +11,8 @@ import http_client
 import job_watcher
 import output
 from models import canonical_url, job_key, make_job, parse_datetime
-from sources import (greenhouse_source, himalayas_source, hn_source, jobicy_source, lever_source,
-                     linkedin_source, remoteok_source, remotive_source, wwr_source, yc_source)
+from sources import (ashby_source, greenhouse_source, himalayas_source, hn_source, jobicy_source,
+                     jobspy_source, lever_source, linkedin_source, remoteok_source, remotive_source, wwr_source, yc_source)
 from state_store import StateStore
 
 NOW = datetime(2026, 10, 3, 12, 0, tzinfo=timezone.utc)
@@ -315,7 +315,8 @@ def test_linkedin_parse_and_experience():
     jobs = linkedin_source.parse_jobs(LI_HTML)
     assert [j["external_id"] for j in jobs] == ["123", "456"]
     assert jobs[0]["title"] == "React Developer" and jobs[0]["company"] == "Acme"
-    assert jobs[0]["url"] == "https://www.linkedin.com/jobs/view/123" and jobs[0]["date_status"] == "date_only"
+    assert jobs[0]["url"] == "https://www.linkedin.com/jobs/view/123" and jobs[0]["date_status"] == "known"
+    assert jobs[0]["posted_at_display"] == "1 hour ago"
     assert linkedin_source.description_requires_more_experience("needs 5+ years", 2)
     assert not linkedin_source.description_requires_more_experience("1-3 years", 2)
     assert not linkedin_source.description_requires_more_experience("2 years", 2)
@@ -489,3 +490,201 @@ def test_lever_site_failure_isolated_by_watcher(settings, capsys):
     fetchers = fetchers_for({"lever": requests.HTTPError("503"), "remoteok": [job(posted=ago(minutes=1))]})
     s = run(settings, fetchers)
     assert s["failed"] == ["lever"] and s["new"] == 1               # watcher keeps other sources running
+
+
+def test_state_store_preserves_posted_metadata_for_consolidation(tmp_path):
+    path = tmp_path / "state" / "seen_jobs.json"
+    st = StateStore(path)
+    j = job(title="Python Developer", company="Acme", location="India",
+            posted=ago(minutes=17), external_id=42)
+    j["posted_at_display"] = "17 minutes ago"
+    j["applicants"] = 12
+    j["applicants_display"] = "12 applicants"
+    j["tags"] = ["Python", "Backend"]
+    st.mark_seen(j)
+    st.save()
+
+    rec = json.loads(path.read_text(encoding="utf-8"))["remoteok:id:42"]
+    assert rec["posted_at"] == j["posted_at"]
+    assert rec["posted_at_display"] == "17 minutes ago"
+    assert rec["date_status"] == j["date_status"]
+    assert rec["location"] == "India"
+    assert rec["applicants"] == 12
+    assert rec["tags"] == ["Python", "Backend"]
+
+
+def test_state_store_backfills_missing_publication_metadata(tmp_path):
+    path = tmp_path / "state" / "seen_jobs.json"
+    st = StateStore(path)
+    j = job(title="Python Developer", company="Acme", location="India",
+            posted=ago(minutes=45), external_id=99)
+    st.mark_seen(j)
+    st.records["remoteok:id:99"].pop("posted_at", None)
+    st.records["remoteok:id:99"].pop("location", None)
+    st.records["remoteok:id:99"]["date_status"] = "unknown"
+    st.mark_seen(j)
+
+    rec = st.records["remoteok:id:99"]
+    assert rec["posted_at"] == j["posted_at"]
+    assert rec["location"] == "India"
+    assert rec["date_status"] == j["date_status"]
+
+
+def test_date_only_postings_are_unknown_for_sniper_windows(settings):
+    from filters import freshness
+    date_only_job = job(posted=NOW.date())
+    settings.freshness_minutes = 60
+    assert freshness(date_only_job, settings, NOW) == "unknown"
+    settings.freshness_minutes = 120
+    assert freshness(date_only_job, settings, NOW) == "unknown"
+    settings.freshness_minutes = 1440
+    assert freshness(date_only_job, settings, NOW) == "fresh"
+
+
+def test_company_sources_report_missing_configuration(settings):
+    from sources import Context
+
+    settings.company_boards_file = settings.state_file.parent / "missing-company-boards.json"
+    logs = []
+    ctx = Context(log=logs.append)
+    assert greenhouse_source.fetch(settings, ctx) == []
+    assert lever_source.fetch(settings, ctx) == []
+    assert ashby_source.fetch(settings, ctx) == []
+    assert any("Greenhouse is not configured" in line for line in logs)
+    assert any("Lever is not configured" in line for line in logs)
+    assert any("Ashby is not configured" in line for line in logs)
+
+
+def test_hn_fetch_paginates_all_current_thread_pages(settings):
+    from sources import Context
+
+    first_page = {
+        "nbHits": 101,
+        "nbPages": 2,
+        "hits": [
+            {
+                "objectID": "root-post",
+                "parent_id": 777,
+                "created_at_i": 1790000000,
+                "comment_text": "Acme | Backend Engineer | Remote (India) | Full-time",
+            }
+        ] + [
+            {
+                "objectID": f"reply-{n}",
+                "parent_id": "root-post",
+                "created_at_i": 1790000000,
+                "comment_text": "This is a reply, not a job card",
+            }
+            for n in range(99)
+        ],
+    }
+    second_page = {
+        "nbHits": 101,
+        "nbPages": 2,
+        "hits": [{
+            "objectID": "later-post",
+            "parent_id": 777,
+            "created_at_i": 1790000300,
+            "comment_text": "Beta | Python Engineer | India | Full-time",
+        }],
+    }
+    calls = []
+
+    def fake_get_json(url, settings_arg, **kwargs):
+        calls.append(kwargs["params"])
+        return first_page if kwargs["params"]["page"] == 0 else second_page
+
+    ctx = Context(state=None, log=lambda _: None)
+    with mock.patch("sources.hn_source.find_thread_id", return_value=777), mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
+        jobs = hn_source.fetch(settings, ctx)
+
+    assert len(calls) == 2
+    assert [job["external_id"] for job in jobs] == ["root-post", "later-post"]
+    assert all(job["posted_at"] is not None for job in jobs)
+
+
+def test_hn_fetch_stops_at_algolia_page_cap(settings):
+    from sources import Context
+
+    calls = []
+
+    def fake_get_json(url, settings_arg, **kwargs):
+        calls.append(kwargs["params"]["page"])
+        return {"nbHits": 2000, "nbPages": 20, "hits": [
+            {
+                "objectID": f"job-{kwargs['params']['page']}",
+                "parent_id": 777,
+                "created_at_i": 1790000000,
+                "comment_text": f"Company {kwargs['params']['page']} | Backend Engineer | India",
+            }
+        ] * 100}
+
+    ctx = Context(state=None, log=lambda _: None)
+    with mock.patch("sources.hn_source.find_thread_id", return_value=777), mock.patch("sources.hn_source.http_client.get_json", side_effect=fake_get_json):
+        jobs = hn_source.fetch(settings, ctx)
+
+    assert calls == list(range(hn_source.MAX_PAGES))
+    assert len(jobs) == hn_source.MAX_PAGES
+
+
+@pytest.mark.parametrize(
+    "window,fresh_age,boundary_age",
+    [(60, 59, 60), (120, 119, 120)],
+)
+def test_sniper_freshness_is_strictly_less_than_window(settings, window, fresh_age, boundary_age):
+    settings.freshness_minutes = window
+    assert filters.freshness(job(posted=ago(minutes=fresh_age)), settings, NOW) == "fresh"
+    assert filters.freshness(job(posted=ago(minutes=boundary_age)), settings, NOW) == "old"
+    assert filters.freshness(job(posted=ago(minutes=boundary_age + 1)), settings, NOW) == "old"
+
+
+def test_jobspy_retrieval_rounds_up_then_local_filter_applies_exact_window(settings):
+    settings.jobspy_terms = ["software engineer"]
+    settings.freshness_minutes = 61
+    calls = []
+    with mock.patch("sources.jobspy_source._scrape", side_effect=lambda **kwargs: calls.append(kwargs) or None):
+        jobs = jobspy_source.make_fetcher("indeed")(settings, _CTX)
+
+    assert jobs == []
+    assert len(calls) == 1
+    assert calls[0]["hours_old"] == 2
+
+
+def test_himalayas_fetch_paginates_and_deduplicates(settings):
+    calls = []
+
+    def fake_get_json(url, settings_arg, **kwargs):
+        offset = kwargs["params"]["offset"]
+        calls.append(offset)
+        start = 0 if offset == 0 else 0
+        count = 20 if offset == 0 else 2
+        items = [
+            {
+                "guid": f"himalayas-{start + n}",
+                "title": "Python Backend Engineer",
+                "companyName": f"Company {start + n}",
+                "url": f"https://himalayas.app/jobs/{start + n}",
+                "createdAt": "2026-10-03T11:30:00Z",
+                "location": "India",
+            }
+            for n in range(count)
+        ]
+        if offset == 20:
+            items[0] = {
+                "guid": "himalayas-0",
+                "title": "Python Backend Engineer",
+                "companyName": "Company 0",
+                "url": "https://himalayas.app/jobs/0",
+                "createdAt": "2026-10-03T11:30:00Z",
+                "location": "India",
+            }
+            items[1]["guid"] = "himalayas-20"
+            items[1]["url"] = "https://himalayas.app/jobs/20"
+        return {"jobs": items}
+
+    with mock.patch("sources.himalayas_source.http_client.get_json", side_effect=fake_get_json):
+        jobs = himalayas_source.fetch(settings, _CTX)
+
+    assert calls == [0, 20]
+    assert len(jobs) == 21
+    assert len({job["url"] for job in jobs}) == 21

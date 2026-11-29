@@ -1,12 +1,7 @@
 """Job Watcher Dashboard Backend
 
-Flask server providing:
-- Web dashboard interface
-- JSON API for historical, 24-hour, and 4-hour job datasets
-- Automatic background scheduler (APScheduler) running bulk watcher every 5 minutes
-- Prevention of overlapping executions and duplicate scheduler instances
-- Real-time sync logs and platform status extraction
-- Automatic post-sync deduplication and dataset regeneration
+Flask server with a historical archive, freshness views, fast manual sync presets,
+and a slower scheduled archive refresh.
 """
 from __future__ import annotations
 
@@ -16,9 +11,9 @@ import re
 import subprocess
 import sys
 import threading
-import time
 from datetime import datetime, timezone
 from pathlib import Path
+
 from flask import Flask, jsonify, render_template, request
 
 try:
@@ -32,14 +27,12 @@ CONSOLIDATED_ALL_PATH = ROOT_DIR / "consolidated_jobs.json"
 CONSOLIDATED_24H_PATH = ROOT_DIR / "consolidated_jobs_24h.json"
 CONSOLIDATED_4H_PATH = ROOT_DIR / "consolidated_jobs_4h.json"
 CONSOLIDATED_2H_PATH = ROOT_DIR / "consolidated_jobs_2h.json"
-CONSOLIDATED_2H_PATH = ROOT_DIR / "consolidated_jobs_2h.json"
 
 app = Flask(__name__)
 
-# State management for asynchronous sync
 sync_lock = threading.Lock()
 sync_state = {
-    "status": "idle",  # "idle" | "running" | "completed" | "failed"
+    "status": "idle",
     "started_at": None,
     "finished_at": None,
     "last_successful_sync": None,
@@ -48,12 +41,16 @@ sync_state = {
     "logs": [],
     "platforms": {},
     "new_jobs_found": 0,
+    "mode": None,
+    "freshness_minutes": None,
+    "source_tier": None,
+    "max_applicants": None,
 }
 
 ALL_PLATFORMS = [
-    "linkedin", "indeed", "greenhouse", "lever", "jobicy", "wwr",
-    "yc", "hn", "remoteok", "remotive", "himalayas",
-    "glassdoor", "google", "naukri"
+    "linkedin", "indeed", "naukri", "greenhouse", "lever", "ashby",
+    "jobicy", "wwr", "yc", "hn", "remoteok", "remotive", "himalayas",
+    "glassdoor", "google",
 ]
 
 scheduler = None
@@ -63,200 +60,311 @@ def load_json_file(path: Path) -> list[dict]:
     if not path.exists():
         return []
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
     except Exception as exc:
         print(f"Error loading {path}: {exc}")
         return []
 
 
-def run_sync_worker():
-    """Runs job_watcher.py (strictly < 24h) and then consolidate_jobs.py in background."""
-    global sync_state
-    python_exe = sys.executable
+def _log_line(line: str) -> None:
+    clean = line.strip()
+    if clean:
+        sync_state["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] {clean}")
+        if len(sync_state["logs"]) > 300:
+            del sync_state["logs"][:-300]
 
-    sync_state["status"] = "running"
-    sync_state["started_at"] = datetime.now(timezone.utc).isoformat()
-    sync_state["last_sync_attempt"] = sync_state["started_at"]
-    sync_state["error"] = None
-    sync_state["logs"] = []
-    sync_state["new_jobs_found"] = 0
 
-    # Initialize platform statuses
-    sync_state["platforms"] = {
-        p: {
-            "status": "disabled" if p in ("glassdoor", "google", "naukri") else "pending",
-            "raw": 0,
-            "matched": 0,
-            "message": "Disabled in config" if p in ("glassdoor", "google", "naukri") else "Waiting to query"
-        }
-        for p in ALL_PLATFORMS
-    }
+def run_sync_worker(mode: str = "1h"):
+    """Run every enabled source using one strict selected freshness window."""
+    freshness = 60 if mode == "1h" else 120
+    max_applicants = 30 if mode == "1h" else 100
+    sync_state.update({
+        "status": "running",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "last_sync_attempt": datetime.now(timezone.utc).isoformat(),
+        "error": None,
+        "logs": [],
+        "new_jobs_found": 0,
+        "mode": mode,
+        "freshness_minutes": freshness,
+        "source_tier": "all",
+        "max_applicants": max_applicants,
+        "platforms": {
+            name: {
+                "status": "disabled" if name in ("glassdoor", "google") else "pending",
+                "raw": 0,
+                "matched": 0,
+                "message": "Disabled in config" if name in ("glassdoor", "google") else "Waiting to query",
+            }
+            for name in ALL_PLATFORMS
+        },
+    })
 
-    # Requirement: Reuse existing bulk watcher command with --freshness 1440 --once (NO --reset-state)
-    watcher_cmd = [
-        python_exe,
-        str(REMOTE_WATCHER_DIR / "job_watcher.py"),
-        "--sources", "linkedin,indeed,remoteok,remotive,himalayas,jobicy,wwr,yc,hn,greenhouse,lever",
-        "--freshness", "1440",
-        "--once",
-        "--json-output", str(REMOTE_WATCHER_DIR / "output" / "jobs.jsonl"),
-        "--csv-output", str(REMOTE_WATCHER_DIR / "output" / "jobs.csv"),
-        "--no-notification"
+    # Every enabled source uses the same strict publication-age cutoff.
+    command = [
+        sys.executable,
+        str(ROOT_DIR / "snipe.py"),
+        "--minutes", str(freshness),
+        "--max-applicants", str(max_applicants),
+        "--tier", "all",
+        "--output", str(ROOT_DIR / f"CONSOLIDATED_JOBS_{freshness}M.md"),
     ]
 
     try:
-        def log_line(text: str):
-            clean = text.strip()
-            if clean:
-                sync_state["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] {clean}")
-                if len(sync_state["logs"]) > 300:
-                    sync_state["logs"].pop(0)
-
-        log_line("Starting bulk job watcher (freshness: 1440m / 24h)...")
-
+        _log_line(
+            f"Starting all-source sync: strict {freshness}m freshness for every source, "
+            f"applicant threshold <{max_applicants} when source count is known."
+        )
         process = subprocess.Popen(
-            watcher_cmd,
+            command,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            cwd=str(REMOTE_WATCHER_DIR)
+            cwd=str(ROOT_DIR),
         )
 
-        current_platform = None
+        unconfigured_sources = set()
         for line in process.stdout:
-            log_line(line)
+            _log_line(line)
 
-            # Detect platform being queried: "[HH:MM:SS] Querying <platform>..."
-            m_query = re.search(r"Querying\s+([a-zA-Z0-9_\-]+)", line)
-            if m_query:
-                current_platform = m_query.group(1).lower()
-                if current_platform in sync_state["platforms"]:
-                    sync_state["platforms"][current_platform]["status"] = "querying"
-                    sync_state["platforms"][current_platform]["message"] = "Fetching postings..."
+            no_config = re.search(r"(greenhouse|lever|ashby) is not configured", line, re.I)
+            if no_config:
+                unconfigured_sources.add(no_config.group(1).lower())
 
-            # Detect platform results: "  <platform>: <N> results"
-            m_res = re.search(r"^\s*([a-zA-Z0-9_\-]+):\s*(\d+)\s*results", line)
-            if m_res:
-                plat = m_res.group(1).lower()
-                raw_count = int(m_res.group(2))
-                if plat in sync_state["platforms"]:
-                    sync_state["platforms"][plat]["raw"] = raw_count
-                    if raw_count == 0:
-                        sync_state["platforms"][plat]["status"] = "zero_results"
-                        sync_state["platforms"][plat]["message"] = "0 raw results returned"
-                    else:
-                        sync_state["platforms"][plat]["status"] = "evaluating"
-                        sync_state["platforms"][plat]["message"] = f"{raw_count} raw jobs collected"
+            query = re.search(r"Querying\s+([a-zA-Z0-9_\-]+)", line)
+            if query:
+                platform = query.group(1).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(
+                        status="querying", message="Fetching postings..."
+                    )
 
-            # Detect platform failure: "  <platform> FAILED: <reason>"
-            m_fail = re.search(r"^\s*([a-zA-Z0-9_\-]+)\s+FAILED:\s*(.*)", line)
-            if m_fail:
-                plat = m_fail.group(1).lower()
-                reason = m_fail.group(2).strip()
-                if plat in sync_state["platforms"]:
-                    sync_state["platforms"][plat]["status"] = "failed"
-                    sync_state["platforms"][plat]["message"] = reason
+            fetched = re.search(
+                r"Fetched\s+(\d+)\s+raw results from\s+([a-zA-Z0-9_\-]+)", line
+            )
+            if fetched:
+                count, platform = int(fetched.group(1)), fetched.group(2).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(
+                        raw=count,
+                        status="evaluating" if count else "zero_results",
+                        message=f"{count} raw jobs collected",
+                    )
 
-            # Detect match: "Source: <Name>"
-            m_src = re.search(r"^Source:\s+(.*)", line)
-            if m_src:
-                src_name = m_src.group(1).strip().lower()
-                plat_key = {
-                    "linkedin": "linkedin", "indeed": "indeed", "remote ok": "remoteok",
-                    "remotive": "remotive", "jobicy": "jobicy", "himalayas": "himalayas",
-                    "we work remotely": "wwr", "y combinator": "yc", "hacker news": "hn",
-                    "greenhouse": "greenhouse", "lever": "lever"
-                }.get(src_name, src_name)
+            failure = re.search(r"FAILED\s+([a-zA-Z0-9_\-]+):\s*(.*)", line)
+            if failure:
+                platform = failure.group(1).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(
+                        status="failed", message=failure.group(2).strip()
+                    )
 
-                sync_state["new_jobs_found"] += 1
-                if plat_key in sync_state["platforms"]:
-                    sync_state["platforms"][plat_key]["matched"] += 1
-                    sync_state["platforms"][plat_key]["status"] = "success"
+            funnel = re.match(
+                r"(linkedin|indeed|naukri|greenhouse|lever|ashby|himalayas|remoteok|remotive|jobicy|wwr|yc|hn)\s+"
+                r"(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$",
+                line.strip(),
+                re.I,
+            )
+            if funnel:
+                platform = funnel.group(1).lower()
+                passed, newly = int(funnel.group(4)), int(funnel.group(5))
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(
+                        matched=passed,
+                        status="success" if passed else "zero_results",
+                        message=f"{newly} new; {passed} passed filters",
+                    )
+
+            total = re.search(r"Brand New:\s*(\d+)", line)
+            if total:
+                sync_state["new_jobs_found"] = int(total.group(1))
 
         process.wait()
-
         if process.returncode != 0:
-            raise RuntimeError(f"job_watcher.py exited with error code {process.returncode}")
+            raise RuntimeError(f"snipe.py exited with error code {process.returncode}")
 
-        log_line("Bulk watcher finished. Consolidating datasets & preserving history...")
+        for platform in unconfigured_sources:
+            if platform in sync_state["platforms"]:
+                sync_state["platforms"][platform].update(
+                    status="disabled", message="No company boards configured"
+                )
+        for item in sync_state["platforms"].values():
+            if item["status"] == "evaluating":
+                item.update(status="zero_results", message="Fetched jobs; none passed all filters")
 
-        # Mark platforms that finished evaluating
-        for p, data in sync_state["platforms"].items():
-            if data["status"] == "evaluating":
-                if data["matched"] > 0:
-                    data["status"] = "success"
-                    data["message"] = f"{data['matched']} matching jobs collected"
-                else:
-                    data["status"] = "zero_results"
-                    data["message"] = "0 jobs matched filter"
-
-        # Run consolidation script to merge and deduplicate without deleting historical records
-        cons_proc = subprocess.run(
-            [python_exe, str(ROOT_DIR / "consolidate_jobs.py")],
+        _log_line("All-source fetch complete. Regenerating archive and freshness datasets...")
+        consolidated = subprocess.run(
+            [sys.executable, str(ROOT_DIR / "consolidate_jobs.py")],
             capture_output=True,
             text=True,
-            cwd=str(ROOT_DIR)
+            cwd=str(ROOT_DIR),
         )
-        if cons_proc.returncode != 0:
-            raise RuntimeError(f"consolidate_jobs.py failed: {cons_proc.stderr}")
-
-        for cline in cons_proc.stdout.splitlines():
-            log_line(cline)
+        if consolidated.returncode != 0:
+            raise RuntimeError(f"consolidate_jobs.py failed: {consolidated.stderr}")
+        for line in consolidated.stdout.splitlines():
+            _log_line(line)
 
         sync_state["status"] = "completed"
         sync_state["finished_at"] = datetime.now(timezone.utc).isoformat()
         sync_state["last_successful_sync"] = sync_state["finished_at"]
-        log_line("Sync completed successfully.")
-
+        _log_line("Sync completed successfully.")
     except Exception as exc:
         sync_state["status"] = "failed"
         sync_state["finished_at"] = datetime.now(timezone.utc).isoformat()
         sync_state["error"] = str(exc)
-        log_line(f"Sync failed: {exc}")
+        _log_line(f"Sync failed: {exc}")
     finally:
         sync_lock.release()
 
 
-def start_sync_if_not_running() -> bool:
-    """Acquires lock and launches background sync worker. Returns False if already running."""
+def start_sync_if_not_running(mode: str = "1h") -> bool:
+    """Start the requested manual preset; never allow overlapping sync workers."""
+    if mode not in ("1h", "2h"):
+        raise ValueError("mode must be '1h' or '2h'")
     if not sync_lock.acquire(blocking=False):
         return False
-    thread = threading.Thread(target=run_sync_worker, daemon=True)
-    thread.start()
+    try:
+        thread = threading.Thread(target=run_sync_worker, args=(mode,), daemon=True)
+        thread.start()
+    except Exception:
+        sync_lock.release()
+        raise
     return True
 
 
+def start_scheduled_sync() -> bool:
+    """Keep the recurring background archive refresh at the established 24h window."""
+    if not sync_lock.acquire(blocking=False):
+        return False
+    try:
+        thread = threading.Thread(target=run_bulk_sync_worker, daemon=True)
+        thread.start()
+    except Exception:
+        sync_lock.release()
+        raise
+    return True
+
+
+def run_bulk_sync_worker():
+    """Run the historical 24h all-source watcher used by the scheduler."""
+    try:
+        sync_state.update({
+            "status": "running",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "last_sync_attempt": datetime.now(timezone.utc).isoformat(),
+            "error": None,
+            "logs": [],
+            "new_jobs_found": 0,
+            "mode": "scheduled-24h",
+            "freshness_minutes": 1440,
+            "source_tier": "all",
+            "max_applicants": 100,
+            "platforms": {
+                name: {
+                    "status": "disabled" if name in ("glassdoor", "google") else "pending",
+                    "raw": 0,
+                    "matched": 0,
+                    "message": "Disabled in scheduler command" if name in ("glassdoor", "google") else "Waiting to query",
+                }
+                for name in ALL_PLATFORMS
+            },
+        })
+        command = [
+            sys.executable,
+            str(REMOTE_WATCHER_DIR / "job_watcher.py"),
+            "--sources", "linkedin,indeed,naukri,remoteok,remotive,himalayas,jobicy,wwr,yc,hn,greenhouse,lever,ashby",
+            "--freshness", "1440",
+            "--once",
+            "--json-output", str(REMOTE_WATCHER_DIR / "output" / "jobs.jsonl"),
+            "--csv-output", str(REMOTE_WATCHER_DIR / "output" / "jobs.csv"),
+            "--no-notification",
+        ]
+        _log_line("Starting scheduled bulk watcher (24h, all configured sources)...")
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            bufsize=1, cwd=str(REMOTE_WATCHER_DIR)
+        )
+        for line in process.stdout:
+            _log_line(line)
+            query = re.search(r"Querying\s+([a-zA-Z0-9_\-]+)", line)
+            if query:
+                platform = query.group(1).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(status="querying", message="Fetching postings...")
+            result = re.search(r"^\s*([a-zA-Z0-9_\-]+):\s*(\d+)\s*results", line)
+            if result:
+                platform, count = result.group(1).lower(), int(result.group(2))
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(
+                        raw=count, status="evaluating" if count else "zero_results",
+                        message=f"{count} raw jobs collected")
+            failure = re.search(r"^\s*([a-zA-Z0-9_\-]+)\s+FAILED:\s*(.*)", line)
+            if failure:
+                platform = failure.group(1).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(status="failed", message=failure.group(2).strip())
+            source = re.search(r"^Source:\s+(.*)", line)
+            if source:
+                slug = re.sub(r"[^a-z0-9]", "", source.group(1).strip().lower())
+                aliases = {"remoteok": "remoteok", "weworkremotely": "wwr",
+                           "ycombinator": "yc", "hackernews": "hn", "googlejobs": "google"}
+                platform = aliases.get(slug, slug)
+                sync_state["new_jobs_found"] += 1
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform]["matched"] += 1
+                    sync_state["platforms"][platform]["status"] = "success"
+        process.wait()
+        if process.returncode != 0:
+            raise RuntimeError(f"job_watcher.py exited with error code {process.returncode}")
+        for item in sync_state["platforms"].values():
+            if item["status"] == "evaluating":
+                item.update(status="zero_results", message="Fetched jobs; none matched filters")
+        _log_line("Scheduled watcher finished. Consolidating datasets...")
+        cons = subprocess.run(
+            [sys.executable, str(ROOT_DIR / "consolidate_jobs.py")],
+            capture_output=True, text=True, cwd=str(ROOT_DIR)
+        )
+        if cons.returncode != 0:
+            raise RuntimeError(f"consolidate_jobs.py failed: {cons.stderr}")
+        for line in cons.stdout.splitlines():
+            _log_line(line)
+        sync_state["status"] = "completed"
+        sync_state["finished_at"] = datetime.now(timezone.utc).isoformat()
+        sync_state["last_successful_sync"] = sync_state["finished_at"]
+        _log_line("Scheduled sync completed successfully.")
+    except Exception as exc:
+        sync_state["status"] = "failed"
+        sync_state["finished_at"] = datetime.now(timezone.utc).isoformat()
+        sync_state["error"] = str(exc)
+        _log_line(f"Scheduled sync failed: {exc}")
+    finally:
+        sync_lock.release()
+
+
 def init_scheduler():
-    """Initializes and starts the APScheduler background recurring job (every 5 minutes)."""
+    """Initialize APScheduler for a 5-minute 24h archive refresh."""
     global scheduler
     if scheduler is not None and scheduler.running:
         return scheduler
-
     if BackgroundScheduler is None:
         print("[Scheduler Warning] APScheduler not installed; background scheduling disabled.")
         return None
-
     try:
         scheduler = BackgroundScheduler(daemon=True)
         scheduler.add_job(
-            start_sync_if_not_running,
-            "interval",
-            minutes=5,
-            id="bulk_watcher_sync",
-            replace_existing=True,
-            max_instances=1,
-            coalesce=True,
+            start_scheduled_sync, "interval", minutes=5,
+            id="bulk_watcher_sync", replace_existing=True, max_instances=1, coalesce=True,
         )
         scheduler.start()
-        print("[Scheduler] APScheduler started: bulk watcher scheduled every 5 minutes.")
+        print("[Scheduler] 24h bulk archive refresh scheduled every 5 minutes.")
         return scheduler
     except Exception as exc:
         print(f"[Scheduler Error] Could not start APScheduler: {exc}")
         return None
 
 
-# Initialize scheduler on module load so it runs automatically with Flask
 init_scheduler()
 
 
@@ -272,25 +380,12 @@ def get_jobs():
     jobs_4h = load_json_file(CONSOLIDATED_4H_PATH)
     jobs_2h = load_json_file(CONSOLIDATED_2H_PATH)
 
-    by_source_all = {}
-    for j in all_jobs:
-        src = j.get("source", "Unknown")
-        by_source_all[src] = by_source_all.get(src, 0) + 1
-
-    by_source_24h = {}
-    for j in jobs_24h:
-        src = j.get("source", "Unknown")
-        by_source_24h[src] = by_source_24h.get(src, 0) + 1
-
-    by_source_4h = {}
-    for j in jobs_4h:
-        src = j.get("source", "Unknown")
-        by_source_4h[src] = by_source_4h.get(src, 0) + 1
-
-    by_source_2h = {}
-    for j in jobs_2h:
-        src = j.get("source", "Unknown")
-        by_source_2h[src] = by_source_2h.get(src, 0) + 1
+    def count_by_source(jobs):
+        counts = {}
+        for job in jobs:
+            source = job.get("source", "Unknown")
+            counts[source] = counts.get(source, 0) + 1
+        return counts
 
     return jsonify({
         "all_jobs": all_jobs,
@@ -302,11 +397,11 @@ def get_jobs():
             "total_24h": len(jobs_24h),
             "total_4h": len(jobs_4h),
             "total_2h": len(jobs_2h),
-            "by_source_all": by_source_all,
-            "by_source_24h": by_source_24h,
-            "by_source_4h": by_source_4h,
-            "by_source_2h": by_source_2h,
-        }
+            "by_source_all": count_by_source(all_jobs),
+            "by_source_24h": count_by_source(jobs_24h),
+            "by_source_4h": count_by_source(jobs_4h),
+            "by_source_2h": count_by_source(jobs_2h),
+        },
     })
 
 
@@ -317,28 +412,30 @@ def get_jobs_2h():
 
 @app.route("/api/sync", methods=["POST"])
 def trigger_sync():
-    started = start_sync_if_not_running()
-    if not started:
+    payload = request.get_json(silent=True) or {}
+    mode = str(payload.get("mode", "1h")).strip().lower()
+    if mode not in ("1h", "2h"):
+        return jsonify({"status": "invalid_mode", "message": "mode must be 1h or 2h"}), 400
+    if not start_sync_if_not_running(mode):
         return jsonify({
             "status": "already_running",
-            "message": "A synchronization process is already actively running."
+            "message": "A synchronization process is already actively running.",
         }), 409
-
     return jsonify({
         "status": "started",
-        "message": "Synchronization initiated in the background."
+        "mode": mode,
+        "freshness_minutes": 60 if mode == "1h" else 120,
+        "message": f"Synchronization initiated ({mode} fast-tier window).",
     })
 
 
 @app.route("/api/sync/status")
 def get_sync_status():
-    global scheduler
     next_run = None
     if scheduler and scheduler.running:
         job = scheduler.get_job("bulk_watcher_sync")
         if job and job.next_run_time:
             next_run = job.next_run_time.isoformat()
-
     response_data = dict(sync_state)
     response_data["next_scheduled_run"] = next_run
     response_data["scheduler_running"] = bool(scheduler and scheduler.running)
@@ -348,5 +445,4 @@ def get_sync_status():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     print(f"Starting Job Watcher Dashboard at http://localhost:{port}")
-    # use_reloader=False prevents spawning duplicate scheduler instances
     app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False)

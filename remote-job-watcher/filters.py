@@ -118,7 +118,10 @@ def description_requires_more_experience(text: str, max_years: int = 2) -> bool:
 
 
 def applicant_count_exceeded(job: dict, settings) -> bool:
-    """Reject postings that have exceeded the user's application threshold (>= 100 applications)."""
+    """Reject postings at/above the selected cap when a count is available.
+
+    Unknown counts remain eligible for discovery but are not verified under the cap.
+    """
     if not settings.max_applicants:
         return False
     app_count = job.get("applicants")
@@ -186,13 +189,20 @@ def score_job(job: dict, settings, now=None) -> int:
 def freshness(job: dict, settings, now=None) -> str:
     """'fresh' | 'old' | 'unknown'. Never invents a date for jobs without one."""
     dt, date_only = parse_datetime(job.get("posted_at"))
+    # make_job serializes date-only values as midnight ISO timestamps; retain
+    # their original precision through the explicit metadata flag.
+    date_only = date_only or job.get("date_status") == "date_only"
     if dt is None:
         return "unknown"
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=settings.freshness_minutes)
-    if date_only:  # day precision only: compare whole days
+    if date_only:
+        # A calendar date cannot establish that a job is younger than 24 hours.
+        # Never pass day-only timestamps into the 60m/120m sniper presets.
+        if settings.freshness_minutes < 1440:
+            return "unknown"
         return "fresh" if dt.date() >= cutoff.date() else "old"
-    return "fresh" if dt >= cutoff else "old"
+    return "fresh" if dt > cutoff else "old"
 
 
 def evaluate(job: dict, settings, now=None) -> str:

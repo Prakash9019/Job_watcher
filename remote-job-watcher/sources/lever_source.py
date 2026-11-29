@@ -37,6 +37,7 @@ def parse(data, site: str) -> list[dict]:
 def fetch(settings, ctx) -> list[dict]:
     sites = load_company_boards(settings.company_boards_file)["lever"]
     if not sites:
+        ctx.log(f"  Lever is not configured: no site identifiers found in {settings.company_boards_file}.")
         return []
     jobs, errors = {}, []
     for site in sites:

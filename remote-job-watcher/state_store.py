@@ -208,6 +208,20 @@ class StateStore:
         rec = self.records.get(key)
         if rec:
             rec["last_seen_at"] = now
+            # Backfill metadata for records created by earlier versions. Keep
+            # existing non-empty values, but never substitute first_seen_at for
+            # a missing provider publication timestamp.
+            for field in (
+                "source", "external_id", "url", "job_url", "title", "company",
+                "location", "posted_at", "posted_at_display", "date_status", "is_remote",
+                "match_score", "applicants", "applicants_display", "tags", "ct_hash",
+            ):
+                value = job.get(field)
+                if value not in (None, "") and (
+                    rec.get(field) in (None, "")
+                    or (field == "date_status" and rec.get(field) == "unknown" and value != "unknown")
+                ):
+                    rec[field] = value
             return
         self.records[key] = {
             "id": key,
@@ -217,11 +231,17 @@ class StateStore:
             "job_url": job["url"],
             "title": job["title"],
             "company": job["company"],
+            "location": job.get("location", ""),
+            "posted_at": job.get("posted_at"),
+            "posted_at_display": job.get("posted_at_display", ""),
+            "date_status": job.get("date_status", "unknown"),
+            "is_remote": job.get("is_remote"),
             "first_seen_at": now,
             "last_seen_at": now,
             "match_score": job.get("match_score"),
             "applicants": job.get("applicants"),
             "applicants_display": job.get("applicants_display", ""),
+            "tags": job.get("tags", []),
             "ct_hash": ct_hash,
         }
         self._similar.setdefault((job["title"].lower(), job["company"].lower()), job["source"])

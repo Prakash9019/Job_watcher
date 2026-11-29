@@ -10,7 +10,7 @@ Status: **Production / Active**
 
 The **Job Watcher & Sniper** repository is an ultra-fresh link discovery and sniping pipeline designed to capture **0–2 Years of Experience (YoE)** full-time software engineering roles published within **< 1–2 hours** with **< 100 applicants** with **zero paid API keys or third-party LLM costs**.
 
-The architecture transitions the codebase from a slow, general-purpose aggregator into a deterministic, two-tiered, two-stage sniping engine with unified cross-board state management and instant multi-channel alerting.
+The architecture uses one all-source, two-stage freshness scanner with unified cross-board state management and instant multi-channel alerting. Every enabled, registered adapter is checked on each manual run; a single strict 60-minute or 120-minute cutoff is applied after retrieval.
 
 ---
 
@@ -50,21 +50,21 @@ Any job requiring technologies the candidate does not know or want is 100% rejec
 
 Sources are strictly decoupled into execution tiers to maximize velocity where timing matters:
 
-| Tier | Source / Adapter | Target Roles / Hubs | Scraping Mechanism | Frequency | Status |
+| Manual scan | Source / Adapter | Target Roles / Hubs | Scraping Mechanism | Retrieval / Freshness | Status |
 |---|---|---|---|---|---|
-| **Fast Tier** | `linkedin` | India tech hubs & Global | Public guest HTML API (`/jobs-guest/jobs/api/seeMoreJobPostings/search`), `f_E=2,3`, `sortBy=DD`, `f_TPR=r3600`, 2–5s delay | 30–60 mins | **Active** |
-| **Fast Tier** | `naukri` | India Tech Hubs (BLR, HYD, etc.) | JobSpy Naukri adapter (`jobspy/naukri/`) querying 0-2 YoE terms | 30–60 mins | **Active** *(Cloudflare 406 handled gracefully)* |
-| **Fast Tier** | `indeed` | India & Remote | JobSpy Indeed adapter (`jobspy/indeed/`), `hours_old=1` | 30–60 mins | **Active** |
-| **Fast Tier** | `greenhouse` | Curated tech companies | Public Board API (`boards-api.greenhouse.io/v1/boards/{token}/jobs`) | 30–60 mins | **Active** |
-| **Fast Tier** | `lever` | Curated tech companies | Public Postings API (`api.lever.co/v0/postings/{site}?mode=json`) | 30–60 mins | **Active** |
-| **Fast Tier** | `ashby` | Modern tech startups | Public Job Board API (`api.ashbyhq.com/posting-api/job-board/{slug}`) | 30–60 mins | **Active** |
-| **Slow Tier** | `himalayas` | Global Remote | Public JSON API (`himalayas.app/jobs/api`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `remoteok` | Global Remote | Public JSON API (`remoteok.com/api`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `remotive` | Global Remote | Public JSON API (`remotive.com/api/remote-jobs`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `jobicy` | Global Remote | Public JSON API (`jobicy.com/api/v2/remote-jobs`) | 6–12 hrs | **Active** |
-| **Slow Tier** | `wwr` | Global Remote | Category RSS Feeds | 6–12 hrs | **Active** |
-| **Slow Tier** | `yc` | YC Startups | WorkAtAStartup Algolia Search API | 6–12 hrs | **Active** |
-| **Slow Tier** | `hn` | Hacker News | Algolia API ("Who is hiring?" threads) | 6–12 hrs | **Active** |
+| **All-source** | `linkedin` | India tech hubs & Global | Public guest HTML API; newest-first, paginated, relative-age parsing | Queried on every 1h/2h run; strict local minute filter | **Active; guest endpoint can rate-limit** |
+| **All-source** | `naukri` | India Tech Hubs | JobSpy Naukri adapter | Queried on every 1h/2h run; strict local minute filter | **Active; Cloudflare 406 may block** |
+| **All-source** | `indeed` | India & Remote | JobSpy Indeed adapter | Coarse whole-hour retrieval; strict local minute filter | **Active; provider may return no recent results** |
+| **All-source** | `greenhouse` | Curated tech companies | Public Board API | Queried on every 1h/2h run; strict local minute filter | **Active when board tokens configured** |
+| **All-source** | `lever` | Curated tech companies | Public Postings API | Queried on every 1h/2h run; strict local minute filter | **Active when site IDs configured** |
+| **All-source** | `ashby` | Modern tech startups | Public Job Board API | Queried on every 1h/2h run; strict local minute filter | **Active when board slugs configured** |
+| **All-source** | `himalayas` | Global Remote | Public JSON API, paginated | Queried on every 1h/2h run; strict local minute filter | **Active; provider can be quiet** |
+| **All-source** | `remoteok` | Global Remote | Public JSON API | Queried on every 1h/2h run; strict local minute filter | **Active; provider can be quiet** |
+| **All-source** | `remotive` | Global Remote | Public JSON API | Queried on every 1h/2h run; strict local minute filter | **Active; API cadence/caps apply** |
+| **All-source** | `jobicy` | Global Remote | Public JSON API | Multiple supported query variations; strict local minute filter | **Active; API caps apply** |
+| **All-source** | `wwr` | Global Remote | Engineering category RSS feeds | Queried on every 1h/2h run; strict local minute filter | **Active; feed publication delay applies** |
+| **All-source** | `yc` | YC Startups | Work at a Startup public listing pages | Queried on every 1h/2h run; strict local minute filter | **Active; public page structure can change** |
+| **All-source** | `hn` | Hacker News hiring thread | Algolia API; paginated current “Who is hiring?” thread, top-level comments only | Per-comment `created_at_i`; strict local minute filter | **Active; up to Algolia's 1,000-hit search limit** |
 | **Disabled** | `glassdoor` | - | `jobspy/glassdoor` — Returns HTTP 400 location errors outside US | - | **Disabled** |
 | **Disabled** | `google` | - | `jobspy/google` — Google SERP callback format changed | - | **Disabled** |
 | **Disabled** | `ziprecruiter` | - | `jobspy/ziprecruiter` — US-only phone/region gating | - | **Disabled** |
@@ -76,8 +76,7 @@ Sources are strictly decoupled into execution tiers to maximize velocity where t
 ```mermaid
 flowchart TD
     subgraph Sourcing ["1. Sourcing Layer"]
-        FT["Fast Tier: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby"]
-        ST["Slow Tier: Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN"]
+        ALL["All enabled sources: LinkedIn, Naukri, Indeed, Greenhouse, Lever, Ashby, Himalayas, RemoteOK, Remotive, WWR, Jobicy, YC, HN"]
     end
 
     subgraph Stage1 ["2. Stage 1: Card-Level Filtering (0 Network Calls)"]
@@ -93,7 +92,7 @@ flowchart TD
         L_Check{"Location Check"} -- "Ineligible Region" --> Drop2["Drop: Location"]
         E_Check{"Senior Regex"} -- "3+ YoE Requirement" --> Drop2["Drop: Experience"]
         S_Check{"Excluded Stacks"} -- ".NET / C# in body" --> Drop2["Drop: Skills"]
-        A_Check{"Applicant Cap"} -- ">= 100 Applicants" --> Drop2["Drop: Applicants"]
+        A_Check{"Selected Applicant Cap"} -- ">= cap when count is known" --> Drop2["Drop: Applicants"]
         M_Check{"Score & Matcher"} -- "< Min Score" --> Drop2["Drop: Score"]
     end
 
@@ -112,7 +111,7 @@ flowchart TD
         Desktop["Windows Toast (winotify)"]
     end
 
-    Sourcing --> Stage1
+    ALL --> Stage1
     S2 --> Stage2
     Stage2 -- "Survivor" --> State
     MarkSeen --> Notification
@@ -134,7 +133,7 @@ flowchart TD
          re.IGNORECASE,
      )
      ```
-   - Parses `<span class="num-applicants__caption">` to reject postings with `>= 100 applicants`.
+   - Rejects postings at or above the selected cap when a numeric applicant count is available; unknown counts are marked unverified.
    - Validates regional eligibility (`location_ok`) and checks resume skills match score.
 
 ### B. Unified State & 7-Day Cross-Board Deduplication
@@ -162,33 +161,118 @@ flowchart TD
   - Indeed: 0 *(No 60m postings)*
 - **Stage 1 Survivors:** **1,198** (1,920 dropped on titles: senior, internship, .NET/C#).
 - **Stage 2 Survivors:** **0**
-- **Diagnosis:** ATS boards (Greenhouse, Lever, Ashby) do not publish on a 60-minute loop; enforcing `--minutes 60` dropped virtually all ATS survivors under `Freshness`.
-- **Solution Implemented:** Added `--ats-hours 24` to allow company ATS boards to evaluate against a 24-hour freshness window while high-velocity boards (LinkedIn, Indeed) remain on `--minutes 60`. Added per-source Stage 2 drop telemetry.
+- **Diagnosis:** ATS boards (Greenhouse, Lever, Ashby) publish less frequently than high-velocity boards, so a strict 60-minute run can correctly return zero ATS matches. The older implementation concealed that by relaxing ATS freshness to 24 hours.
+- **Current policy:** Do not widen ATS freshness. Every configured ATS and remote source is queried, then its source timestamp is evaluated against the exact 60m/120m selected window. Zero matches are valid and must remain zero rather than showing jobs outside the requested window. Use the per-source funnel and drop telemetry to explain the outcome.
 
 ---
 
 ## 6. Execution Commands & Quick Reference
 
 ```powershell
-# 1. Standard Ultra-Fresh Snipe (LinkedIn 60m, ATS 24h, < 100 Applicants)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --ats-hours 24 --max-applicants 100
+# 1. Every enabled source, last 60 minutes, applicant cap 30 where known
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 60 --max-applicants 30 --tier all
 
-# 2. 30-Minute Ultra-Sniping (< 50 Applicants)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 30 --ats-hours 12 --max-applicants 50
+# 2. Every enabled source, last 120 minutes, applicant cap 100 where known
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 120 --max-applicants 100 --tier all
 
-# 3. Continuous 30-Minute Polling Loop (press Ctrl+C to stop)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --ats-hours 24 --max-applicants 100 --loop --interval 1800
+# 3. Continuous all-source 60-minute polling (press Ctrl+C to stop)
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 60 --max-applicants 30 --tier all --loop --interval 1800
 
-# 4. Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
+# 4. Web dashboard UI + separate 24h scheduled archive refresh
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" dashboard.py
 
-# 5. Run Full Automated Test Suite (76 Unit Tests)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" -m pytest
+# 5. Run the repository test suite
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" -m pytest
 ```
+
+## 7. Unified All-Source 1h / 2h Delivery Plan (Single Source of Truth)
+
+**Goal:** Remove the Fast/Slow distinction from manual discovery. Every enabled, registered source is queried on every manual 1h or 2h run. The same strict publication-age window and the same applicant threshold apply to every source. A provider may return zero results because it has no new postings or has a technical access limitation; do not relax the age window to make the count look better.
+
+### 7.1 Manual sync contract
+
+| Preset | Publication age | Applicant cap | Sources |
+|---|---:|---:|---|
+| Ultra-fresh | 60 minutes | fewer than 30 where count is available | Every enabled, registered adapter |
+| Recent | 120 minutes | fewer than 100 where count is available | Every enabled, registered adapter |
+
+- The backend must pass `--minutes 60/120`, `--max-applicants 30/100`, and `--tier all`.
+- Company ATS boards do **not** get a hidden 24-hour exception. Their posts outside the requested window are dropped with a Freshness reason.
+- Existing `fast` and `slow` labels may remain for backwards-compatible diagnostics, but the dashboard never uses either tier.
+- Unknown publication timestamps are never treated as verified fresh. They are surfaced as `unknown_date` telemetry and excluded from strict 1h/2h results.
+- Unknown applicant counts are allowed through discovery so that good postings from sources without applicant data are not lost; they must be displayed as `Unknown / unverified`, never represented as below the threshold. A strict verified-applicant-only toggle can be added later without changing the core fetch.
+- Deduplication uses the same persistent state across both buttons; changing from 1h to 2h must not create duplicate alerts.
+
+### 7.2 Source-by-source implementation and completion criteria
+
+| Source | Retrieval plan for both presets | Known limitation / correct zero-result interpretation | Done when |
+|---|---|---|---|
+| LinkedIn | Guest job search; preserve relative-age labels; sort newest-first; paginate within conservative limits; hydrate details only for Stage-1 survivors | Guest endpoint is not the signed-in Jobs UI, and may rate-limit (429/999); page caps limit coverage | 60m/120m parsed timestamps are honoured, page/detail limits and failures appear in telemetry |
+| Indeed | JobSpy search terms with coarse `hours_old` retrieval, then exact local minute filter | JobSpy accepts whole-hour freshness, so local minute filtering is authoritative; no results may simply mean none in window | Exact local 60m/120m gate has tests; no older result leaks through |
+| Naukri | JobSpy India search terms; exact local minute filter | Cloudflare 406/reCAPTCHA can block automation; do not bypass interactive security challenges | Failure reason is visible, adapter does not block other sources |
+| Greenhouse | Every configured public board token; parse `updated_at`; exact 60m/120m filter | ATS listings are not necessarily published every hour; no 24h fallback is allowed | Board list is configured, date-aware filter and board-level errors are visible |
+| Lever | Every configured public site; parse `createdAt`; exact 60m/120m filter | Sparse updates; no 24h fallback | Same as above |
+| Ashby | Every configured public board slug; parse posting creation timestamp; exact 60m/120m filter | Requires local board slug configuration | Board list is configured, date-aware filter and board-level errors are visible |
+| Hacker News | Find the current “Who is hiring?” thread, paginate Algolia comments, parse each top-level comment and use `created_at_i` | Threads are monthly; only comments posted in the current thread within 60m/120m qualify. Page through all relevant comments instead of stopping at the first 200 | Pagination, parent-id filtering, timestamp filtering and no-duplicate tests pass |
+| Y Combinator | Fetch all configured public Work at a Startup role pages; use `createdAt` | Some listings may omit creation dates or the page data shape can change | Date quality and page failure telemetry are shown; unknown-date posts excluded from strict presets |
+| Remote OK | Public JSON API; use source `date/epoch` | Provider may have no posting in the last two hours; never widen the window to 24h/7d | Exact minute filtering tested; empty is a valid outcome |
+| Remotive | Public API; use `publication_date` | API may impose publication delay and cap result count; an older newest post correctly yields zero | Exact minute filtering tested; provider delay/cap disclosed |
+| Himalayas | Paginate public jobs API; use source publication timestamp | API page size/order may limit how far back a scan reaches | Pagination de-duplicates URLs and exact freshness filter is tested |
+| Jobicy | Query supported API categories/geos; use `pubDate` | Public API result limits and location filters can reduce coverage | Exact freshness gate; per-query errors and count telemetry |
+| We Work Remotely | Poll all engineering RSS categories; use RFC822 `pubDate` | RSS is only as timely as the publisher feed | Parse timestamps and exact freshness gate; one feed failure does not kill others |
+
+### 7.3 Common ingestion and filtering contract
+
+1. Source adapters return normalized jobs with `source`, `external_id`, canonical `url`, `title`, `company`, `location`, `posted_at`, `posted_at_display`, `applicants`, `applicants_display`, `description`, `tags`, and `date_status`.
+2. Retrieval optimizations may use source-native coarse windows, but **the local minute-precision freshness evaluator is authoritative for every source**.
+3. Freshness buckets: `fresh`, `old`, `unknown`. Only `fresh` passes a strict 1h/2h preset. Date-only and absent timestamps are unknown for these presets.
+4. Stage 1 title filters reject internships, senior titles and excluded technologies before expensive detail work.
+5. Stage 2 verifies exact age, location eligibility, experience, excluded skills, applicant cap when known, resume match and score.
+6. Applicant counts are source-specific. Preserve the numeric count if known; otherwise preserve the explicit unknown state.
+7. Use one persistent state store for all sources. Keep provider publication time distinct from `first_seen_at`.
+8. Report per source: enabled/configured state, query started, raw fetched, known/fresh/old/unknown timestamp counts, after Stage 1, after Stage 2, applicant-known/unverified/rejected counts, new, previously seen, failed, and failure reason.
+
+### 7.4 Dashboard / operations
+
+- Button 1 starts a 60-minute all-source scan with applicant threshold 30.
+- Button 2 starts a 120-minute all-source scan with applicant threshold 100.
+- Both buttons are disabled while a run is active; mode, cutoff, and cap are included in the API response and sync status.
+- Scheduler remains a separate 24-hour archival refresh. It must not be confused with a manual sniper run.
+- Source-level UI must distinguish `disabled`, `not_configured`, `querying`, `success`, `zero_results`, `failed`, and `unknown_data`.
+- Store a run identifier and started/finished timestamps; keep bounded logs and last-run counters.
+- Never mark a source as complete just because the whole process exited 0; parse actual per-source results/errors.
+
+### 7.5 Test and CI gates
+
+- Unit tests for every adapter's timestamp parsing and missing/invalid timestamps.
+- HN pagination tests: multiple pages, same-thread comments only, duplicate IDs, cutoff boundary and stopping when pages are exhausted.
+- Cross-source parametrized freshness tests at 59/60/61 minutes and 119/120/121 minutes.
+- Applicant boundary tests at cap-1, cap and cap+1; unknown applicant count remains explicitly unverified.
+- Tests for one source failing while every other source continues.
+- Dashboard API tests for both modes, invalid modes, no overlapping runs, and all enabled sources passed to the worker.
+- End-to-end mocked sync verifies the frontend mode -> API -> CLI -> adapter -> filter -> state -> consolidated view.
+- Added `.github/workflows/tests.yml` to run Python compilation and the full pytest suite for pushes and pull requests. A green check is required before declaring Done.
+- Run all tests in the repository's pinned Python environment before declaring completion.
+
+### 7.6 Definition of Done
+
+The implementation is **DONE** only when:
+- [ ] Both dashboard buttons query every enabled/registered adapter.
+- [ ] Every source uses exactly the selected 60m/120m publication-age cutoff; no hidden slow tier or ATS grace period remains.
+- [ ] HN paginates the active hiring thread and produces timestamp-accurate top-level posts.
+- [ ] All available source dates and applicant counts are preserved; unknown fields are never misrepresented as verified.
+- [ ] Every adapter has parsing, freshness and failure-isolation tests.
+- [ ] Per-source telemetry clearly explains why results were absent or dropped.
+- [ ] The all-source dashboard flow is covered by integration tests.
+- [ ] CI passes and a real manual 1h and 2h run has been observed.
+- [ ] Company ATS configuration exists for the intended companies; inaccessible sources are marked as such rather than silently counted as zero.
+- [ ] PR is merged and main branch deployment/run instructions match the implemented behavior.
+
+**Not a completion condition:** forcing every platform to return jobs in every scan. If a source has no jobs with publication times inside the requested window, the correct result is zero. If a provider blocks or delays public retrieval, record the limitation; do not falsify freshness.
 
 ---
 
-## 7. Phase 2 Improvement Backlog
+## 8. Phase 2 Improvement Backlog
 
 1. **Company Board Expansion:**
    - Expand `remote-job-watcher/config/company_boards.json` to 50+ curated high-hiring tech companies across Greenhouse, Lever, and Ashby in India and remote.

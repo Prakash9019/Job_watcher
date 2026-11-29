@@ -41,6 +41,7 @@ def parse(data, board_token: str) -> list[dict]:
 def fetch(settings, ctx) -> list[dict]:
     tokens = load_company_boards(settings.company_boards_file)["greenhouse"]
     if not tokens:
+        ctx.log(f"  Greenhouse is not configured: no board tokens found in {settings.company_boards_file}.")
         return []
     jobs, errors = {}, []
     for token in tokens:
