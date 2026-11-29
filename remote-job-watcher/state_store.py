@@ -213,7 +213,7 @@ class StateStore:
             # a missing provider publication timestamp.
             for field in (
                 "source", "external_id", "url", "job_url", "title", "company",
-                "location", "posted_at", "posted_at_display", "is_remote",
+                "location", "posted_at", "posted_at_display", "date_status", "is_remote",
                 "match_score", "applicants", "applicants_display", "tags", "ct_hash",
             ):
                 value = job.get(field)
@@ -231,6 +231,7 @@ class StateStore:
             "location": job.get("location", ""),
             "posted_at": job.get("posted_at"),
             "posted_at_display": job.get("posted_at_display", ""),
+            "date_status": job.get("date_status", "unknown"),
             "is_remote": job.get("is_remote"),
             "first_seen_at": now,
             "last_seen_at": now,
