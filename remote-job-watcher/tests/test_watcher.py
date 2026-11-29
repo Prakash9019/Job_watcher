@@ -529,7 +529,7 @@ def test_state_store_backfills_missing_publication_metadata(tmp_path):
 
 def test_date_only_postings_are_unknown_for_sniper_windows(settings):
     from filters import freshness
-    date_only_job = job(posted="2026-11-29")
+    date_only_job = job(posted=NOW.date())
     settings.freshness_minutes = 60
     assert freshness(date_only_job, settings, NOW) == "unknown"
     settings.freshness_minutes = 120
