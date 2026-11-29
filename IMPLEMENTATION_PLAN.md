@@ -92,7 +92,7 @@ flowchart TD
         L_Check{"Location Check"} -- "Ineligible Region" --> Drop2["Drop: Location"]
         E_Check{"Senior Regex"} -- "3+ YoE Requirement" --> Drop2["Drop: Experience"]
         S_Check{"Excluded Stacks"} -- ".NET / C# in body" --> Drop2["Drop: Skills"]
-        A_Check{"Applicant Cap"} -- ">= 100 Applicants" --> Drop2["Drop: Applicants"]
+        A_Check{"Selected Applicant Cap"} -- ">= cap when count is known" --> Drop2["Drop: Applicants"]
         M_Check{"Score & Matcher"} -- "< Min Score" --> Drop2["Drop: Score"]
     end
 
@@ -133,7 +133,7 @@ flowchart TD
          re.IGNORECASE,
      )
      ```
-   - Parses `<span class="num-applicants__caption">` to reject postings with `>= 100 applicants`.
+   - Rejects postings at or above the selected cap when a numeric applicant count is available; unknown counts are marked unverified.
    - Validates regional eligibility (`location_ok`) and checks resume skills match score.
 
 ### B. Unified State & 7-Day Cross-Board Deduplication
@@ -169,23 +169,21 @@ flowchart TD
 ## 6. Execution Commands & Quick Reference
 
 ```powershell
-# 1. Standard Ultra-Fresh Snipe (LinkedIn 60m, ATS 24h, < 100 Applicants)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --ats-hours 24 --max-applicants 100
+# 1. Every enabled source, last 60 minutes, applicant cap 30 where known
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 60 --max-applicants 30 --tier all
 
-# 2. 30-Minute Ultra-Sniping (< 50 Applicants)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 30 --ats-hours 12 --max-applicants 50
+# 2. Every enabled source, last 120 minutes, applicant cap 100 where known
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 120 --max-applicants 100 --tier all
 
-# 3. Continuous 30-Minute Polling Loop (press Ctrl+C to stop)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" snipe.py --minutes 60 --ats-hours 24 --max-applicants 100 --loop --interval 1800
+# 3. Continuous all-source 60-minute polling (press Ctrl+C to stop)
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" snipe.py --minutes 60 --max-applicants 30 --tier all --loop --interval 1800
 
-# 4. Web Dashboard UI + Auto-Scheduler (Runs on http://localhost:5000)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" dashboard.py
+# 4. Web dashboard UI + separate 24h scheduled archive refresh
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" dashboard.py
 
-# 5. Run Full Automated Test Suite (76 Unit Tests)
-& ".\remote-job-watcher\.venv\Scripts\python.exe" -m pytest
+# 5. Run the repository test suite
+& ".\\remote-job-watcher\\.venv\\Scripts\\python.exe" -m pytest
 ```
-
----
 
 ## 7. Unified All-Source 1h / 2h Delivery Plan (Single Source of Truth)
 
