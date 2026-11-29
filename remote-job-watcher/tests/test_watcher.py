@@ -568,7 +568,7 @@ def test_hn_fetch_paginates_all_current_thread_pages(settings):
         ] + [
             {
                 "objectID": f"reply-{n}",
-                "parent_id": 777,
+                "parent_id": "root-post",
                 "created_at_i": 1790000000,
                 "comment_text": "This is a reply, not a job card",
             }
