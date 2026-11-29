@@ -173,6 +173,12 @@ body {
     color: var(--text-muted);
 }
 
+.sync-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 /* Buttons */
 .btn {
     display: inline-flex;
@@ -835,6 +841,10 @@ body {
     .nav-actions {
         width: 100%;
         justify-content: space-between;
+        flex-wrap: wrap;
+    }
+    .sync-actions {
+        flex-wrap: wrap;
     }
     .stats-row {
         grid-template-columns: 1fr;
