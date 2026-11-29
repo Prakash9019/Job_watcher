@@ -280,24 +280,24 @@ def run_bulk_sync_worker():
         )
         for line in process.stdout:
             _log_line(line)
-            query = re.search(r"Querying\\s+([a-zA-Z0-9_\\-]+)", line)
+            query = re.search(r"Querying\s+([a-zA-Z0-9_\-]+)", line)
             if query:
                 platform = query.group(1).lower()
                 if platform in sync_state["platforms"]:
                     sync_state["platforms"][platform].update(status="querying", message="Fetching postings...")
-            result = re.search(r"^\\s*([a-zA-Z0-9_\\-]+):\\s*(\\d+)\\s*results", line)
+            result = re.search(r"^\s*([a-zA-Z0-9_\-]+):\s*(\d+)\s*results", line)
             if result:
                 platform, count = result.group(1).lower(), int(result.group(2))
                 if platform in sync_state["platforms"]:
                     sync_state["platforms"][platform].update(
                         raw=count, status="evaluating" if count else "zero_results",
                         message=f"{count} raw jobs collected")
-            failure = re.search(r"^\\s*([a-zA-Z0-9_\\-]+)\\s+FAILED:\\s*(.*)", line)
+            failure = re.search(r"^\s*([a-zA-Z0-9_\-]+)\s+FAILED:\s*(.*)", line)
             if failure:
                 platform = failure.group(1).lower()
                 if platform in sync_state["platforms"]:
                     sync_state["platforms"][platform].update(status="failed", message=failure.group(2).strip())
-            source = re.search(r"^Source:\\s+(.*)", line)
+            source = re.search(r"^Source:\s+(.*)", line)
             if source:
                 slug = re.sub(r"[^a-z0-9]", "", source.group(1).strip().lower())
                 aliases = {"remoteok": "remoteok", "weworkremotely": "wwr",
