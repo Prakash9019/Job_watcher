@@ -127,8 +127,13 @@ def run_sync_worker(mode: str = "1h"):
             cwd=str(ROOT_DIR),
         )
 
+        unconfigured_sources = set()
         for line in process.stdout:
             _log_line(line)
+
+            no_config = re.search(r"(greenhouse|lever|ashby) is not configured", line, re.I)
+            if no_config:
+                unconfigured_sources.add(no_config.group(1).lower())
 
             query = re.search(r"Querying\s+([a-zA-Z0-9_\-]+)", line)
             if query:
@@ -182,6 +187,11 @@ def run_sync_worker(mode: str = "1h"):
         if process.returncode != 0:
             raise RuntimeError(f"snipe.py exited with error code {process.returncode}")
 
+        for platform in unconfigured_sources:
+            if platform in sync_state["platforms"]:
+                sync_state["platforms"][platform].update(
+                    status="disabled", message="No company boards configured"
+                )
         for item in sync_state["platforms"].values():
             if item["status"] == "evaluating":
                 item.update(status="zero_results", message="Fetched jobs; none passed all filters")
