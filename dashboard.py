@@ -76,7 +76,7 @@ def _log_line(line: str) -> None:
 
 
 def run_sync_worker(mode: str = "1h"):
-    """Run snipe.py with a selected fast-tier freshness window, then consolidate."""
+    """Run every enabled source using one strict selected freshness window."""
     freshness = 60 if mode == "1h" else 120
     max_applicants = 30 if mode == "1h" else 100
     sync_state.update({
@@ -88,35 +88,33 @@ def run_sync_worker(mode: str = "1h"):
         "new_jobs_found": 0,
         "mode": mode,
         "freshness_minutes": freshness,
-        "source_tier": "fast",
+        "source_tier": "all",
         "max_applicants": max_applicants,
         "platforms": {
             name: {
-                "status": "disabled" if name in ("glassdoor", "google", "jobicy", "wwr", "yc", "hn", "remoteok", "remotive", "himalayas") else "pending",
+                "status": "disabled" if name in ("glassdoor", "google") else "pending",
                 "raw": 0,
                 "matched": 0,
-                "message": "Not included in this fast-tier sync" if name in ("jobicy", "wwr", "yc", "hn", "remoteok", "remotive", "himalayas") else ("Disabled in config" if name in ("glassdoor", "google") else "Waiting to query"),
+                "message": "Disabled in config" if name in ("glassdoor", "google") else "Waiting to query",
             }
             for name in ALL_PLATFORMS
         },
     })
 
-    # Keep the company ATS boards on their documented 24h lookback. The plan's
-    # baseline showed that a 60m ATS cutoff left no Stage-2 survivors.
+    # Every enabled source uses the same strict publication-age cutoff.
     command = [
         sys.executable,
         str(ROOT_DIR / "snipe.py"),
         "--minutes", str(freshness),
-        "--ats-hours", "24",
-        "--max-applicants", str(max_applicants),
-        "--tier", "fast",
+         "--max-applicants", str(max_applicants),
+        "--tier", "all",
         "--output", str(ROOT_DIR / f"CONSOLIDATED_JOBS_{freshness}M.md"),
     ]
 
     try:
         _log_line(
-            f"Starting fast-tier sync: {freshness}m high-velocity freshness, "
-            f"ATS 24h, applicant threshold <{max_applicants}."
+            f"Starting all-source sync: strict {freshness}m freshness for every source, "
+            f"applicant threshold <{max_applicants} when source count is known."
         )
         process = subprocess.Popen(
             command,
@@ -164,7 +162,7 @@ def run_sync_worker(mode: str = "1h"):
                     )
 
             funnel = re.match(
-                r"(linkedin|indeed|naukri|greenhouse|lever|ashby)\s+"
+                r"(linkedin|indeed|naukri|greenhouse|lever|ashby|himalayas|remoteok|remotive|jobicy|wwr|yc|hn)\s+"
                 r"(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$",
                 line.strip(),
                 re.I,
@@ -196,7 +194,7 @@ def run_sync_worker(mode: str = "1h"):
             if item["status"] == "evaluating":
                 item.update(status="zero_results", message="Fetched jobs; none passed all filters")
 
-        _log_line("Fast-tier fetch complete. Regenerating archive and freshness datasets...")
+        _log_line("All-source fetch complete. Regenerating archive and freshness datasets...")
         consolidated = subprocess.run(
             [sys.executable, str(ROOT_DIR / "consolidate_jobs.py")],
             capture_output=True,
