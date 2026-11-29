@@ -44,6 +44,7 @@ sync_state = {
     "mode": None,
     "freshness_minutes": None,
     "source_tier": None,
+    "max_applicants": None,
 }
 
 ALL_PLATFORMS = [
@@ -77,6 +78,7 @@ def _log_line(line: str) -> None:
 def run_sync_worker(mode: str = "1h"):
     """Run snipe.py with a selected fast-tier freshness window, then consolidate."""
     freshness = 60 if mode == "1h" else 120
+    max_applicants = 30 if mode == "1h" else 100
     sync_state.update({
         "status": "running",
         "started_at": datetime.now(timezone.utc).isoformat(),
@@ -87,12 +89,13 @@ def run_sync_worker(mode: str = "1h"):
         "mode": mode,
         "freshness_minutes": freshness,
         "source_tier": "fast",
+        "max_applicants": max_applicants,
         "platforms": {
             name: {
-                "status": "disabled" if name in ("glassdoor", "google") else "pending",
+                "status": "disabled" if name in ("glassdoor", "google", "jobicy", "wwr", "yc", "hn", "remoteok", "remotive", "himalayas") else "pending",
                 "raw": 0,
                 "matched": 0,
-                "message": "Disabled in fast-tier config" if name in ("glassdoor", "google") else "Waiting to query",
+                "message": "Not included in this fast-tier sync" if name in ("jobicy", "wwr", "yc", "hn", "remoteok", "remotive", "himalayas") else ("Disabled in config" if name in ("glassdoor", "google") else "Waiting to query"),
             }
             for name in ALL_PLATFORMS
         },
@@ -105,7 +108,7 @@ def run_sync_worker(mode: str = "1h"):
         str(ROOT_DIR / "snipe.py"),
         "--minutes", str(freshness),
         "--ats-hours", "24",
-        "--max-applicants", "100",
+        "--max-applicants", str(max_applicants),
         "--tier", "fast",
         "--output", str(ROOT_DIR / f"CONSOLIDATED_JOBS_{freshness}M.md"),
     ]
@@ -249,6 +252,7 @@ def run_bulk_sync_worker():
             "mode": "scheduled-24h",
             "freshness_minutes": 1440,
             "source_tier": "all",
+            "max_applicants": 100,
             "platforms": {
                 name: {
                     "status": "disabled" if name in ("glassdoor", "google") else "pending",
@@ -276,9 +280,39 @@ def run_bulk_sync_worker():
         )
         for line in process.stdout:
             _log_line(line)
+            query = re.search(r"Querying\\s+([a-zA-Z0-9_\\-]+)", line)
+            if query:
+                platform = query.group(1).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(status="querying", message="Fetching postings...")
+            result = re.search(r"^\\s*([a-zA-Z0-9_\\-]+):\\s*(\\d+)\\s*results", line)
+            if result:
+                platform, count = result.group(1).lower(), int(result.group(2))
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(
+                        raw=count, status="evaluating" if count else "zero_results",
+                        message=f"{count} raw jobs collected")
+            failure = re.search(r"^\\s*([a-zA-Z0-9_\\-]+)\\s+FAILED:\\s*(.*)", line)
+            if failure:
+                platform = failure.group(1).lower()
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform].update(status="failed", message=failure.group(2).strip())
+            source = re.search(r"^Source:\\s+(.*)", line)
+            if source:
+                slug = re.sub(r"[^a-z0-9]", "", source.group(1).strip().lower())
+                aliases = {"remoteok": "remoteok", "weworkremotely": "wwr",
+                           "ycombinator": "yc", "hackernews": "hn", "googlejobs": "google"}
+                platform = aliases.get(slug, slug)
+                sync_state["new_jobs_found"] += 1
+                if platform in sync_state["platforms"]:
+                    sync_state["platforms"][platform]["matched"] += 1
+                    sync_state["platforms"][platform]["status"] = "success"
         process.wait()
         if process.returncode != 0:
             raise RuntimeError(f"job_watcher.py exited with error code {process.returncode}")
+        for item in sync_state["platforms"].values():
+            if item["status"] == "evaluating":
+                item.update(status="zero_results", message="Fetched jobs; none matched filters")
         _log_line("Scheduled watcher finished. Consolidating datasets...")
         cons = subprocess.run(
             [sys.executable, str(ROOT_DIR / "consolidate_jobs.py")],
