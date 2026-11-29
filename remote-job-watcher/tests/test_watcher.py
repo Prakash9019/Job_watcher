@@ -11,8 +11,8 @@ import http_client
 import job_watcher
 import output
 from models import canonical_url, job_key, make_job, parse_datetime
-from sources import (ashby_source, greenhouse_source, himalayas_source, hn_source, jobicy_source, lever_source,
-                     linkedin_source, remoteok_source, remotive_source, wwr_source, yc_source)
+from sources import (ashby_source, greenhouse_source, himalayas_source, hn_source, jobicy_source,
+                     jobspy_source, lever_source, linkedin_source, remoteok_source, remotive_source, wwr_source, yc_source)
 from state_store import StateStore
 
 NOW = datetime(2026, 10, 3, 12, 0, tzinfo=timezone.utc)
@@ -624,3 +624,26 @@ def test_hn_fetch_stops_at_algolia_page_cap(settings):
 
     assert calls == list(range(hn_source.MAX_PAGES))
     assert len(jobs) == hn_source.MAX_PAGES
+
+
+@pytest.mark.parametrize(
+    "window,fresh_age,boundary_age",
+    [(60, 59, 60), (120, 119, 120)],
+)
+def test_sniper_freshness_is_strictly_less_than_window(settings, window, fresh_age, boundary_age):
+    settings.freshness_minutes = window
+    assert filters.freshness(job(posted=ago(minutes=fresh_age)), settings, NOW) == "fresh"
+    assert filters.freshness(job(posted=ago(minutes=boundary_age)), settings, NOW) == "old"
+    assert filters.freshness(job(posted=ago(minutes=boundary_age + 1)), settings, NOW) == "old"
+
+
+def test_jobspy_retrieval_rounds_up_then_local_filter_applies_exact_window(settings):
+    settings.jobspy_terms = ["software engineer"]
+    settings.freshness_minutes = 61
+    calls = []
+    with mock.patch("sources.jobspy_source._scrape", side_effect=lambda **kwargs: calls.append(kwargs) or None):
+        jobs = jobspy_source.make_fetcher("indeed")(settings, _CTX)
+
+    assert jobs == []
+    assert len(calls) == 1
+    assert calls[0]["hours_old"] == 2
