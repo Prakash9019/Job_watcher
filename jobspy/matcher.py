@@ -2,12 +2,18 @@ import re
 from typing import Dict, List, Any, Optional, Tuple
 from jobspy.resume import CANDIDATE_RESUME
 
+NON_TECH_TITLES = [
+    "sales", "account executive", "customer support", "support specialist",
+    "recruiter", "talent acquisition", "marketing", "business development",
+    "human resources", "finance", "legal", "operations manager"
+]
+
 NON_TECH_EXCLUDE_KEYWORDS = [
     "recruitment", "recruiter", "talent acquisition", "human resources", "hr executive",
     "mechanical", "civil", "electrical engineer", "hardware lab",
     "sales executive", "business development executive", "bde", "accountant",
     "graphic designer", "content writer"
-]
+] + NON_TECH_TITLES
 
 
 def parse_experience_required(text: str) -> Optional[int]:

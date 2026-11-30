@@ -45,6 +45,11 @@ Any job requiring technologies the candidate does not know or want is 100% rejec
 - **100% Blocked:** `intern`, `interns`, `internship`, `internships`, `trainee`, `trainees`, `apprentice`, `apprenticeship`, `campus`, `co-op`, `coop`.
 - **Allowed:** Legitimate full-time roles tagged as `"fresher"` (0–1 / 0–2 YoE) are explicitly allowed and preserved.
 
+### D. Non-Engineering & Non-Tech Role Blocklist (`NON_TECH_TITLES`)
+Any role belonging to non-engineering business functions is 100% rejected in Stage 1 before network requests or detail parsing:
+- **Blocklist:** `"sales"`, `"account executive"`, `"customer support"`, `"support specialist"`, `"recruiter"`, `"talent acquisition"`, `"marketing"`, `"business development"`, `"human resources"`, `"finance"`, `"legal"`, `"operations manager"`.
+- Prevents customer support, renewal sales, or recruitment roles from slipping through ATS feeds (e.g. Coinbase, Rubrik).
+
 ---
 
 ## 3. Complete Source & Adapter Inventory

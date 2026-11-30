@@ -44,6 +44,12 @@ EXCLUDE_SKILLS = [
     "articulate", "e-learning", "elearning",
 ]
 
+NON_TECH_TITLES = [
+    "sales", "account executive", "customer support", "support specialist",
+    "recruiter", "talent acquisition", "marketing", "business development",
+    "human resources", "finance", "legal", "operations manager"
+]
+
 # Title exclusions: internships, senior levels, excluded skills, non-technical roles
 TITLE_EXCLUDE_KEYWORDS = [
     # Seniority exclusions (candidate has 0-2 years of experience)
@@ -58,7 +64,7 @@ TITLE_EXCLUDE_KEYWORDS = [
     "recruiter", "recruitment", "talent acquisition", "human resources", "hr executive",
     "mechanical", "civil", "electrical engineer", "hardware lab",
     "sales executive", "business development executive", "bde", "accountant", "content writer",
-] + EXCLUDE_SKILLS
+] + NON_TECH_TITLES + EXCLUDE_SKILLS
 
 COMPANY_EXCLUDE_KEYWORDS = ["scoutit", "Crossing Hurdles"]
 

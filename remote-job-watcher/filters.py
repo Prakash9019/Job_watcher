@@ -28,7 +28,22 @@ def _contains_any(text: str, keywords, plural=False) -> bool:
     return any(k.strip() and _pattern(k, plural).search(text) for k in keywords)
 
 
+NON_TECH_TITLES = [
+    "sales", "account executive", "customer support", "support specialist",
+    "recruiter", "talent acquisition", "marketing", "business development",
+    "human resources", "finance", "legal", "operations manager"
+]
+
+
+def is_non_tech(job_or_title: dict | str) -> bool:
+    """Strictly reject non-engineering/non-tech roles (sales, support, HR, marketing, legal, etc.)."""
+    title = job_or_title.get("title", "") if isinstance(job_or_title, dict) else str(job_or_title)
+    return _contains_any(f" {title} ", NON_TECH_TITLES, plural=True)
+
+
 def title_excluded(title: str, settings) -> bool:
+    if is_non_tech(title):
+        return True
     return _contains_any(f" {title} ", settings.title_exclude)
 
 

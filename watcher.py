@@ -120,6 +120,8 @@ def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str]:
         return False, "Internship / Trainee"
     if filters.is_excluded_skill(job, settings):
         return False, "Excluded stack (.NET/C#/PHP/Angular/Flutter)"
+    if filters.is_non_tech(job):
+        return False, "Non-technical role (sales/support/marketing/HR)"
     if filters.title_excluded(title, settings):
         return False, "Excluded title / Seniority"
 

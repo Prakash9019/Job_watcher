@@ -104,6 +104,9 @@ def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
     if filters.is_excluded_skill(job, settings):
         return False, "Excluded technology stack (.NET, C#, PHP, Angular, Flutter, etc.)"
 
+    if filters.is_non_tech(job):
+        return False, "Non-technical role excluded (sales, support, marketing, HR, etc.)"
+
     if filters.title_excluded(title, settings):
         return False, "Excluded title / seniority keyword"
 

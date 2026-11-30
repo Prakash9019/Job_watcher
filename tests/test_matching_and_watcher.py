@@ -488,3 +488,54 @@ def test_per_source_freshness_windows():
     assert filters.freshness(rok_9d, settings, now) == "old"
 
 
+def test_non_tech_titles_blocked():
+    import filters
+    from config import load_settings
+    from jobspy.matcher import evaluate_job_match, NON_TECH_TITLES
+
+    settings = load_settings()
+
+    # Leaked titles from live run must be strictly rejected
+    leaks = [
+        "Sales Specialist Identity, India",
+        "Renewal Sales Specialist",
+        "Customer Support Specialist ll",
+        "Founding Sales (Founding AE)",
+        "Senior Account Executive",
+        "Talent Acquisition Partner",
+        "Marketing Manager",
+        "Business Development Representative",
+        "Human Resources Coordinator",
+        "Finance Analyst",
+        "Legal Counsel",
+        "Operations Manager",
+    ]
+
+    for title in leaks:
+        job = {"title": title, "source": "Greenhouse", "description": "Looking for candidates."}
+        # 1. filters.is_non_tech must flag as non-tech
+        assert filters.is_non_tech(job) is True, f"Failed to flag non-tech: {title}"
+        # 2. filters.title_excluded must reject
+        assert filters.title_excluded(title, settings) is True, f"Failed title_excluded: {title}"
+        # 3. matcher.evaluate_job_match must reject
+        res = evaluate_job_match(job)
+        assert res["match_status"] == "NON_TECH_EXCLUDED", f"Matcher failed to reject: {title}"
+
+    # Legitimate engineering/AI roles must NOT be blocked
+    legit_roles = [
+        "Software Engineer",
+        "Forward Deployed Engineer",
+        "AI/ML Engineer",
+        "Machine Learning Engineer",
+        "Full Stack Developer",
+        "Backend Developer",
+        "Python Developer",
+        "Site Reliability / Gitops Engineer",
+    ]
+
+    for role in legit_roles:
+        job = {"title": role, "source": "Greenhouse", "description": "Python, React, FastAPI."}
+        assert filters.is_non_tech(job) is False, f"False positive rejection: {role}"
+        assert filters.title_excluded(role, settings) is False, f"False positive in title_excluded: {role}"
+
+
