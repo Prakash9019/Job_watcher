@@ -49,23 +49,23 @@ Any job requiring technologies the candidate does not know or want is 100% rejec
 
 ## 3. Complete Source & Adapter Inventory
 
-Sources are strictly decoupled into execution tiers to maximize velocity where timing matters:
+Sources are categorized by publication velocity and freshness windows:
 
-| Manual scan | Source / Adapter | Target Roles / Hubs | Scraping Mechanism | Retrieval / Freshness | Status |
+| Scan Status | Source / Adapter | Target Roles / Hubs | Scraping Mechanism | Retrieval / Freshness Window | Status |
 |---|---|---|---|---|---|
-| **All-source** | `linkedin` | India tech hubs & Global | Public guest HTML API; newest-first, paginated, relative-age parsing | Queried on every 1h/2h run; strict local minute filter | **Active; guest endpoint can rate-limit** |
-| **All-source** | `naukri` | India Tech Hubs | JobSpy Naukri adapter | Queried on every 1h/2h run; strict local minute filter | **Active; Cloudflare 406 may block** |
-| **All-source** | `indeed` | India & Remote | JobSpy Indeed adapter | Coarse whole-hour retrieval; strict local minute filter | **Active; provider may return no recent results** |
-| **All-source** | `greenhouse` | Curated tech companies | Public Board API | Queried on every 1h/2h run; strict local minute filter | **Active when board tokens configured** |
-| **All-source** | `lever` | Curated tech companies | Public Postings API | Queried on every 1h/2h run; strict local minute filter | **Active when site IDs configured** |
-| **All-source** | `ashby` | Modern tech startups | Public Job Board API | Queried on every 1h/2h run; strict local minute filter | **Active when board slugs configured** |
-| **All-source** | `himalayas` | Global Remote | Public JSON API, paginated | Queried on every 1h/2h run; strict local minute filter | **Active; provider can be quiet** |
-| **All-source** | `remoteok` | Global Remote | Public JSON API | Queried on every 1h/2h run; strict local minute filter | **Active; provider can be quiet** |
-| **All-source** | `remotive` | Global Remote | Public JSON API | Queried on every 1h/2h run; strict local minute filter | **Active; API cadence/caps apply** |
-| **All-source** | `jobicy` | Global Remote | Public JSON API | Multiple supported query variations; strict local minute filter | **Active; API caps apply** |
-| **All-source** | `wwr` | Global Remote | Engineering category RSS feeds | Queried on every 1h/2h run; strict local minute filter | **Active; feed publication delay applies** |
-| **All-source** | `yc` | YC Startups | Work at a Startup public listing pages | Queried on every 1h/2h run; strict local minute filter | **Active; public page structure can change** |
-| **All-source** | `hn` | Hacker News hiring thread | Algolia API; paginated current “Who is hiring?” thread, top-level comments only | Per-comment `created_at_i`; strict local minute filter | **Active; up to Algolia's 1,000-hit search limit** |
+| **Active** | `linkedin` | India tech hubs & Global | Public guest HTML API; newest-first, paginated, relative-age parsing | High-velocity: `--minutes` (60m / 240m) | **Active; guest endpoint can rate-limit** |
+| **Active** | `indeed` | India & Remote | JobSpy Indeed adapter (`country_indeed="India"`) | High-velocity: `--minutes` + same-day date-only pass | **Active; real-time India listings** |
+| **Active** | `himalayas` | Global Remote | Public JSON API, paginated | High-velocity: `--minutes` (60m / 240m) | **Active; paginates up to 10 pages** |
+| **Active** | `greenhouse` | 11 Curated tech companies hiring in India | Public Board API (`content=true`) | ATS & Startups: 168h (7 days) | **Active; Groww, Rubrik, Databricks, etc.** |
+| **Active** | `lever` | 8 Curated tech companies | Public Postings API | ATS & Startups: 168h (7 days) | **Active; Cred, Zeta, Palantir, etc.** |
+| **Active** | `ashby` | 12 Modern tech startups | Public Job Board API | ATS & Startups: 168h (7 days) | **Active; Linear, Notion, Perplexity, Atlan, etc.** |
+| **Active** | `yc` | YC Startups | Work at a Startup public listing pages | ATS & Startups: 168h (7 days) | **Active; Inertia data-page parsing** |
+| **Active** | `hn` | Hacker News hiring thread | Algolia API; paginated current “Who is hiring?” thread | Monthly thread window: 720h (30 days) | **Active; 47+ verified matches** |
+| **Active** | `remoteok` | Global Remote | Public JSON API | 168h (7 days) | **Active; dev tag filtered** |
+| **Disabled** | `naukri` | India Tech Hubs | JobSpy Naukri adapter | - | **Disabled by default (Cloudflare 406 reCAPTCHA)** |
+| **Disabled** | `wwr` | Global Remote | Engineering category RSS feeds | - | **Disabled by default (infrequent 0-2 YoE India roles)** |
+| **Disabled** | `remotive` | Global Remote | Public JSON API | - | **Disabled by default (delayed feed cadence)** |
+| **Disabled** | `jobicy` | Global Remote | Public JSON API | - | **Disabled by default (low volume / US-only)** |
 | **Disabled** | `glassdoor` | - | `jobspy/glassdoor` — Returns HTTP 400 location errors outside US | - | **Disabled** |
 | **Disabled** | `google` | - | `jobspy/google` — Google SERP callback format changed | - | **Disabled** |
 | **Disabled** | `ziprecruiter` | - | `jobspy/ziprecruiter` — US-only phone/region gating | - | **Disabled** |
@@ -151,31 +151,33 @@ flowchart TD
 
 ## 5. Live Funnel Baseline & Diagnostics
 
-### Live Multi-Source Verification (`snipe.py --minutes 240 --ats-hours 24 --max-applicants 100`)
-- **Total Raw Jobs Fetched:** **6,228**
-- **Stage 1 Survivors:** **2,210**
-- **Stage 2 Survivors:** **63**
-- **Brand New Matches:** **44** (Across LinkedIn, Indeed, and Himalayas)
+### Live Multi-Source Verification (`snipe.py --minutes 240 --ats-hours 168 --max-applicants 100`)
+- **Total Raw Jobs Fetched:** **5,823**
+- **Stage 1 Survivors:** **2,093**
+- **Stage 2 Survivors:** **124**
+- **Brand New Matches:** **57** (Across Hacker News, Greenhouse, Ashby, Indeed, and LinkedIn)
 
 #### Per-Source Breakdown:
 | Source | Fetched | After Stage 1 | After Stage 2 | Brand New | Key Matches / Status |
 |---|---:|---:|---:|---:|---|
-| **LinkedIn** | 48 | 24 | 23 | **7** | Alliance Recruitment (*Forward Deployed Engineer*, 1h ago, 84 apps), PwC (*Full Stack Dev*, 9m ago), Seismic (*Software Engineer I*, 31m ago), Junior AI & Automation Engineer |
-| **Indeed** | 114 | 62 | 34 | **33** | UNISON Group (*AI/ML Engineer - Azure Databricks*), Quest Global (*Machine Learning Engineer: LLM*), Violet Infosystems (*AI Developer*), Next.js Developer, Python Developer |
-| **Himalayas** | 196 | 123 | 6 | **4** | Mercor (*AI Developer - Fully Remote*, 52m ago), Rise Data Labs (*AI Training Specialist*, 57m ago) |
-| **Greenhouse** | 3,514 | 968 | 0 | 0 | 11 active India-hiring tech boards (Groww, Rubrik, Coinbase, Databricks, HackerRank, Canonical, Cloudflare, Elastic, Stripe, etc.). Stage 2 dropped 954 due to 24h freshness window |
-| **Lever** | 562 | 305 | 0 | 0 | 8 active boards (Cred, Zeta, Porter, Palantir, Spotify, Binance, Crypto, Kinsta). Dropped on freshness |
-| **Ashby** | 1,002 | 388 | 0 | 0 | 12 active boards (Linear, Ramp, Notion, Replit, Sentry, Cursor, Perplexity, Cohere, Pika, Dust, Cognition, Atlan). Dropped on freshness |
-| **Naukri** | 0 | 0 | 0 | 0 | Logged explicit HTTP 406 (`recaptcha required`) diagnostic without silent crash |
-| **RemoteOK / WWR / Remotive / HN / YC / Jobicy** | 792 | 340 | 0 | 0 | Dropped on freshness / location lockouts (US-only) |
+| **Hacker News (`hn`)** | 235 | 167 | **47** | **47** | Evaboot (*Agentic Python Engineer*), Juro (*AI Engineer - Agentic team*), Distru (*AI Product Engineer*), Helmsted (*Founding AI Engineer*), SadServers (*Software Engineer*), Better Stack (*Full-stack Engineer*) |
+| **Greenhouse** | 3,515 | 969 | **6** | **6** | Databricks (*Software Engineer - Infrastructure*, 1d ago), Slice (*Software Developer - DevEx*, 3d ago), Canonical (*Site Reliability / Gitops Engineer*, 3d ago), Rubrik (*Sales Specialist*, 2d ago), Coinbase (*Customer Support ll*, 4d ago) |
+| **Ashby** | 1,002 | 388 | **1** | **1** | Atlan (*AI Native Builder - Frontend*, 4d ago) |
+| **LinkedIn** | 80 | 35 | **34** | 0 *(34 deduplicated)* | Alliance Recruitment (*Forward Deployed Engineer*), PwC (*Full Stack Dev*), Seismic (*Software Engineer I*), Junior AI & Automation Engineer |
+| **Indeed** | 114 | 64 | **29** | **3** | UNISON Group (*AI/ML Engineer - Azure Databricks*), Quest Global (*Machine Learning Engineer: LLM*), Violet Infosystems (*AI Developer*), Next.js Developer, Python Developer |
+| **Himalayas** | 195 | 126 | **7** | 0 *(7 deduplicated)* | Mercor (*AI Developer - Fully Remote*, 52m ago), Rise Data Labs (*AI Training Specialist*, 57m ago) |
+| **RemoteOK** | 98 | 24 | 0 | 0 | 21 dropped on 7d freshness; 3 dropped on location lockouts |
+| **YC** | 22 | 15 | 0 | 0 | 14 dropped on 7d freshness; 1 low score |
+| **Lever** | 562 | 305 | 0 | 0 | 303 dropped on 7d freshness; 2 dropped on location |
+| **Naukri / WWR / Remotive / Jobicy** | 0 | 0 | 0 | 0 | **Disabled by default** (Skipped cleanly with 0 network calls or log noise) |
 
 #### Stage 2 Drop Reason Telemetry:
-- **Freshness:** 1,989 dropped (mostly remote/ATS jobs posted beyond the freshness window)
-- **Location:** 126 dropped (explicit US-only / Europe-only lockouts on Himalayas & ATS)
-- **Experience:** 24 dropped (anchor regex successfully rejected 3+ YoE roles like 4+ years)
-- **Skills:** 4 dropped (contained excluded stacks like .NET/C#)
-- **Applicants:** 0 dropped (all survivors were under 100 applicants)
-- **Score:** 4 dropped (low resume similarity)
+- **Freshness:** 1,518 dropped (roles posted beyond their respective per-source windows)
+- **Location:** 358 dropped (explicit US-only / Europe-only lockouts on remote & ATS boards)
+- **Experience:** 54 dropped (regex accurately rejected 3+ / 4+ / 5+ YoE requirements)
+- **Skills:** 5 dropped (hard-excluded stacks like .NET, C#, PHP, Angular)
+- **Applicants:** 0 dropped (all survivors under 100 applicants)
+- **Score:** 34 dropped (below relevance threshold)
 
 ---
 

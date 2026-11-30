@@ -70,8 +70,10 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--hours", "-H", type=float, default=None, help="Freshness window in hours (e.g. 1, 2, 4, 24)")
-    p.add_argument("--minutes", "-m", type=int, default=120, help="Freshness window in minutes (default: 120m / 2h)")
-    p.add_argument("--ats-hours", type=int, default=24, help="Freshness window in hours for company ATS boards (Greenhouse, Lever, Ashby)")
+    p.add_argument("--minutes", "-m", type=int, default=120, help="Freshness window in minutes for high-velocity sources (default: 120m / 2h)")
+    p.add_argument("--ats-hours", type=int, default=168, help="Freshness window in hours for ATS & startup boards (Greenhouse, Lever, Ashby, YC; default: 168h = 7d)")
+    p.add_argument("--hn-hours", type=int, default=720, help="Freshness window in hours for Hacker News monthly thread (default: 720h = 30d)")
+    p.add_argument("--remoteok-hours", type=int, default=168, help="Freshness window in hours for RemoteOK (default: 168h = 7d)")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
     p.add_argument("--interval", "-i", type=int, default=300, help="Polling interval in seconds between cycles (default: 300s / 5m)")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
@@ -83,12 +85,29 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+ATS_STARTUP_SOURCES = {"greenhouse", "lever", "ashby", "yc"}
+
+
+def get_source_freshness_minutes(name: str, args, settings) -> int:
+    """Return the source-specific freshness window in minutes."""
+    if name in ATS_STARTUP_SOURCES:
+        hours = getattr(args, "ats_hours", None) or 168
+        return hours * 60
+    if name == "hn":
+        hours = getattr(args, "hn_hours", None) or 720
+        return hours * 60
+    if name == "remoteok":
+        hours = getattr(args, "remoteok_hours", None) or 168
+        return hours * 60
+    return settings.freshness_minutes
+
+
 def get_active_sources(args, settings) -> list[str]:
     reg = registry()
     if args.sources:
         selected = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
         return [s for s in selected if s in reg]
-    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, True) and s in reg]
+    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, False) and s in reg]
 
 
 def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str]:
@@ -212,7 +231,8 @@ def run_watcher_cycle(active_sources, settings, state, reg, output_path: Path, a
             print("Not registered")
             continue
 
-        source_settings = settings.with_(freshness_minutes=args.ats_hours * 60) if args and args.ats_hours and name in {"greenhouse", "lever", "ashby"} else settings
+        window_mins = get_source_freshness_minutes(name, args, settings) if args else settings.freshness_minutes
+        source_settings = settings.with_(freshness_minutes=window_mins, per_source_freshness=True)
         ctx = Context(state=state, log=lambda m: None)
         try:
             raw_jobs = fetcher(source_settings, ctx)

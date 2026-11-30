@@ -121,12 +121,27 @@ SERVER_FILTERED_SOURCES = {"linkedin", "indeed", "glassdoor", "googlejobs", "nau
 LOCATION_CHECKED_SOURCES = {"remoteok", "remotive", "himalayas", "jobicy", "weworkremotely",
                             "ycombinator", "hackernews", "greenhouse", "lever", "ashby"}
 
-# All registered, enabled sources are queried by each manual freshness scan.
+# Sources categorized by update velocity and publication frequency
+HIGH_VELOCITY_SOURCES = {"linkedin", "indeed", "himalayas"}
+ATS_STARTUP_SOURCES = {"greenhouse", "lever", "ashby", "yc"}
 
+DEFAULT_SOURCE_FRESHNESS_HOURS = {
+    "greenhouse": 168,   # 7 days (168h)
+    "lever": 168,        # 7 days (168h)
+    "ashby": 168,        # 7 days (168h)
+    "yc": 168,           # 7 days (168h)
+    "remoteok": 168,     # 7 days (168h)
+    "hn": 720,           # 30 days (720h) for monthly hiring thread
+}
+
+# All registered sources status:
+# Disabled by default:
+#  - naukri: requires Cloudflare reCAPTCHA (HTTP 406)
+#  - wwr, remotive, jobicy: low-frequency, negligible fresh 0-2 YoE India/remote roles
 ENABLED_SOURCES = {
-    "linkedin": True, "naukri": True, "indeed": True, "greenhouse": True, "lever": True, "ashby": True,
-    "remoteok": True, "remotive": True, "himalayas": True, "jobicy": True, "wwr": True,
-    "yc": True, "hn": True,
+    "linkedin": True, "indeed": True, "greenhouse": True, "lever": True, "ashby": True,
+    "yc": True, "hn": True, "remoteok": True, "himalayas": True,
+    "naukri": False, "wwr": False, "remotive": False, "jobicy": False,
     "glassdoor": False, "google": False,
 }
 STATE_FILE = BASE_DIR.parent / "data" / "seen_jobs.json"
@@ -178,12 +193,30 @@ class Settings:
     log_file: Path = LOG_FILE
     company_boards_file: Path = COMPANY_BOARDS_FILE
     notify: bool = NOTIFY
+    ats_hours: int = 168
+    hn_hours: int = 720
+    remoteok_hours: int = 168
+    source_freshness_hours: dict = field(default_factory=lambda: dict(DEFAULT_SOURCE_FRESHNESS_HOURS))
+    per_source_freshness: bool = False
     json_output: str = ""
     csv_output: str = ""
     excel_output: str = EXCEL_OUTPUT
 
     def with_(self, **kw) -> "Settings":
         return replace(self, **kw)
+
+    def get_source_freshness_minutes(self, source_name: str) -> int:
+        from models import source_slug
+        src = source_slug(source_name) if source_name else ""
+        if src in ("ycombinator", "yc"):
+            src = "yc"
+        elif src in ("hackernews", "hn"):
+            src = "hn"
+        elif src in ("weworkremotely", "wwr"):
+            src = "wwr"
+        if self.source_freshness_hours and src in self.source_freshness_hours:
+            return self.source_freshness_hours[src] * 60
+        return self.freshness_minutes
 
 
 _ENV_KEYS = {"FRESHNESS_MINUTES", "POLL_INTERVAL_SECONDS", "LOCATION", "STRICT_FRESHNESS",

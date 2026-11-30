@@ -394,12 +394,97 @@ def test_indeed_naukri_past_date_only_old():
 def test_snipe_ats_hours_flag():
     import snipe
     parser = snipe.build_parser()
-    args = parser.parse_args(["--minutes", "240", "--ats-hours", "24", "--max-applicants", "100"])
+    args = parser.parse_args(["--minutes", "240", "--ats-hours", "168", "--max-applicants", "100"])
     assert args.minutes == 240
-    assert args.ats_hours == 24
+    assert args.ats_hours == 168
     assert args.max_applicants == 100
     assert "greenhouse" in snipe.ATS_SOURCES
     assert "lever" in snipe.ATS_SOURCES
     assert "ashby" in snipe.ATS_SOURCES
+    assert "yc" in snipe.ATS_SOURCES
+
+
+def test_red_sources_disabled_by_default():
+    import config
+    import snipe
+
+    # Dead/low-value sources must be disabled by default
+    assert config.ENABLED_SOURCES.get("naukri") is False
+    assert config.ENABLED_SOURCES.get("wwr") is False
+    assert config.ENABLED_SOURCES.get("remotive") is False
+    assert config.ENABLED_SOURCES.get("jobicy") is False
+
+    # High-value sources must remain enabled
+    assert config.ENABLED_SOURCES.get("linkedin") is True
+    assert config.ENABLED_SOURCES.get("indeed") is True
+    assert config.ENABLED_SOURCES.get("himalayas") is True
+    assert config.ENABLED_SOURCES.get("greenhouse") is True
+    assert config.ENABLED_SOURCES.get("lever") is True
+    assert config.ENABLED_SOURCES.get("ashby") is True
+    assert config.ENABLED_SOURCES.get("yc") is True
+    assert config.ENABLED_SOURCES.get("hn") is True
+    assert config.ENABLED_SOURCES.get("remoteok") is True
+
+    # snipe.get_active_sources should exclude disabled sources
+    settings = config.load_settings()
+    parser = snipe.build_parser()
+    args = parser.parse_args([])
+    active = snipe.get_active_sources(args, settings)
+    assert "naukri" not in active
+    assert "wwr" not in active
+    assert "remotive" not in active
+    assert "jobicy" not in active
+    assert "linkedin" in active
+    assert "indeed" in active
+    assert "greenhouse" in active
+
+
+def test_per_source_freshness_windows():
+    import filters
+    from config import load_settings
+    from datetime import datetime, timezone, timedelta
+    from models import make_job
+
+    settings = load_settings().with_(
+        freshness_minutes=60,
+        per_source_freshness=True,
+        strict_freshness=True,
+    )
+    now = datetime(2026, 11, 30, 16, 0, tzinfo=timezone.utc)
+
+    # 1. High velocity source (LinkedIn): 2 hours ago is OLD (> 60m)
+    li_old = make_job("LinkedIn", "Software Engineer", "Acme", "https://linkedin.com/jobs/view/1",
+                      posted=(now - timedelta(hours=2)).isoformat())
+    assert filters.freshness(li_old, settings, now) == "old"
+
+    # 2. ATS source (Greenhouse): 4 days ago is FRESH (< 7 days / 168h)
+    gh_4d = make_job("Greenhouse", "Software Engineer", "Groww", "https://boards.greenhouse.io/groww/jobs/1",
+                     posted=(now - timedelta(days=4)).isoformat())
+    assert filters.freshness(gh_4d, settings, now) == "fresh"
+
+    # 8 days ago is OLD (> 7 days / 168h)
+    gh_8d = make_job("Greenhouse", "Software Engineer", "Groww", "https://boards.greenhouse.io/groww/jobs/2",
+                     posted=(now - timedelta(days=8)).isoformat())
+    assert filters.freshness(gh_8d, settings, now) == "old"
+
+    # 3. Hacker News: 15 days ago is FRESH (< 30 days / 720h)
+    hn_15d = make_job("Hacker News", "Python Engineer", "StartupHN", "https://news.ycombinator.com/item?id=1",
+                      posted=int((now - timedelta(days=15)).timestamp()))
+    assert filters.freshness(hn_15d, settings, now) == "fresh"
+
+    # 35 days ago is OLD (> 30 days / 720h)
+    hn_35d = make_job("Hacker News", "Python Engineer", "StartupHN", "https://news.ycombinator.com/item?id=2",
+                      posted=int((now - timedelta(days=35)).timestamp()))
+    assert filters.freshness(hn_35d, settings, now) == "old"
+
+    # 4. RemoteOK: 5 days ago is FRESH (< 7 days / 168h)
+    rok_5d = make_job("Remote OK", "React Developer", "RemoteCo", "https://remoteok.com/l/1",
+                      posted=(now - timedelta(days=5)).isoformat())
+    assert filters.freshness(rok_5d, settings, now) == "fresh"
+
+    # 9 days ago is OLD (> 7 days / 168h)
+    rok_9d = make_job("Remote OK", "React Developer", "RemoteCo", "https://remoteok.com/l/2",
+                      posted=(now - timedelta(days=9)).isoformat())
+    assert filters.freshness(rok_9d, settings, now) == "old"
 
 

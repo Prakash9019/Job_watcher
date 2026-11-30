@@ -47,8 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="All-source ultra-fresh job sniping runner.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--minutes", "-m", type=int, default=60, help="Publication-age window in minutes for high-velocity sources")
-    p.add_argument("--ats-hours", type=int, default=24, help="Freshness window in hours for company ATS boards (Greenhouse, Lever, Ashby)")
+    p.add_argument("--minutes", "-m", type=int, default=60, help="Publication-age window in minutes for high-velocity sources (LinkedIn, Indeed, Himalayas)")
+    p.add_argument("--ats-hours", type=int, default=168, help="Freshness window in hours for ATS & startup boards (Greenhouse, Lever, Ashby, YC; default 168h = 7d)")
+    p.add_argument("--hn-hours", type=int, default=720, help="Freshness window in hours for Hacker News monthly hiring thread (default 720h = 30d)")
+    p.add_argument("--remoteok-hours", type=int, default=168, help="Freshness window in hours for RemoteOK (default 168h = 7d)")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
     p.add_argument("--tier", "-t", choices=["all"], default="all", help="All enabled, registered sources are always scanned")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
@@ -70,12 +72,27 @@ def get_active_sources(args, settings) -> list[str]:
             print(f"Warning: Unknown sources ignored: {', '.join(invalid)}")
         return valid
 
-    # No fast/slow split: every enabled adapter is queried in each freshness run.
-    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, True) and s in reg]
+    # Query only enabled adapters (disabled sources like naukri, wwr, remotive, jobicy are skipped by default)
+    return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, False) and s in reg]
 
 
-ATS_SOURCES = {"greenhouse", "lever", "ashby"}
+ATS_STARTUP_SOURCES = {"greenhouse", "lever", "ashby", "yc"}
+ATS_SOURCES = ATS_STARTUP_SOURCES
 STAGE_2_CATEGORIES = ["Freshness", "Location", "Experience", "Skills", "Applicants", "Score"]
+
+
+def get_source_freshness_minutes(name: str, args, settings) -> int:
+    """Return the source-specific freshness window in minutes."""
+    if name in ATS_STARTUP_SOURCES:
+        hours = getattr(args, "ats_hours", None) or 168
+        return hours * 60
+    if name == "hn":
+        hours = getattr(args, "hn_hours", None) or 720
+        return hours * 60
+    if name == "remoteok":
+        hours = getattr(args, "remoteok_hours", None) or 168
+        return hours * 60
+    return settings.freshness_minutes
 
 
 def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
@@ -153,9 +170,16 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
     active_sources = get_active_sources(args, settings)
     now = datetime.now(timezone.utc)
 
+    ats_h = getattr(args, "ats_hours", 168) or 168
+    hn_h = getattr(args, "hn_hours", 720) or 720
+    rok_h = getattr(args, "remoteok_hours", 168) or 168
     print(f"\n[{now.strftime('%Y-%m-%d %H:%M:%S UTC')}] Starting Snipe Cycle")
-    ats_info = f" (ATS Boards: <= {args.ats_hours}h)" if args.ats_hours else ""
-    print(f"  Freshness: <= {settings.freshness_minutes}m{ats_info} | Max Apps: < {settings.max_applicants}")
+    print(f"  Freshness Windows:")
+    print(f"    • High-velocity (LinkedIn, Indeed, Himalayas): <= {settings.freshness_minutes}m")
+    print(f"    • ATS & Startups (Greenhouse, Lever, Ashby, YC): <= {ats_h}h ({ats_h // 24}d)")
+    print(f"    • Hacker News (Monthly thread): <= {hn_h}h ({hn_h // 24}d)")
+    print(f"    • RemoteOK: <= {rok_h}h ({rok_h // 24}d)")
+    print(f"  Max Applicants: < {settings.max_applicants}")
     print(f"  Active Sources ({len(active_sources)}): {', '.join(active_sources)}\n")
 
     new_matches = []
@@ -171,10 +195,8 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
         source_logs = []
         source_ctx = Context(state=state, log=lambda m: (source_logs.append(str(m)), print(f"  {m}", flush=True)))
 
-        if name in ATS_SOURCES and args.ats_hours:
-            source_settings = settings.with_(freshness_minutes=args.ats_hours * 60)
-        else:
-            source_settings = settings
+        window_mins = get_source_freshness_minutes(name, args, settings)
+        source_settings = settings.with_(freshness_minutes=window_mins, per_source_freshness=True)
 
         print(f"--> Querying {name}...", flush=True)
         raw_jobs = []

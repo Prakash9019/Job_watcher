@@ -186,6 +186,27 @@ def score_job(job: dict, settings, now=None) -> int:
     return score
 
 
+def get_effective_freshness_minutes(job: dict, settings) -> int:
+    """Return effective freshness window in minutes for a job.
+    If per_source_freshness is enabled, uses the source-specific window.
+    Otherwise uses settings.freshness_minutes.
+    """
+    if getattr(settings, "per_source_freshness", False):
+        if hasattr(settings, "get_source_freshness_minutes"):
+            return settings.get_source_freshness_minutes(job.get("source", ""))
+        src = source_slug(job.get("source", ""))
+        if src in ("ycombinator", "yc"):
+            src = "yc"
+        elif src in ("hackernews", "hn"):
+            src = "hn"
+        elif src in ("weworkremotely", "wwr"):
+            src = "wwr"
+        sf = getattr(settings, "source_freshness_hours", None)
+        if isinstance(sf, dict) and src in sf:
+            return sf[src] * 60
+    return settings.freshness_minutes
+
+
 def freshness(job: dict, settings, now=None) -> str:
     """'fresh' | 'old' | 'unknown'. Never invents a date for jobs without one."""
     dt, date_only = parse_datetime(job.get("posted_at"))
@@ -195,7 +216,8 @@ def freshness(job: dict, settings, now=None) -> str:
     if dt is None:
         return "unknown"
     now = now or datetime.now(timezone.utc)
-    cutoff = now - timedelta(minutes=settings.freshness_minutes)
+    freshness_mins = get_effective_freshness_minutes(job, settings)
+    cutoff = now - timedelta(minutes=freshness_mins)
     if date_only:
         # If the date is strictly before cutoff.date(), it is definitely OLD.
         # e.g., 2026-10-09 is 50 days in the past, so it must return 'old'.
@@ -207,7 +229,7 @@ def freshness(job: dict, settings, now=None) -> str:
         src = source_slug(job.get("source", ""))
         if src in ("indeed", "naukri"):
             return "fresh"
-        if settings.freshness_minutes < 1440:
+        if freshness_mins < 1440:
             return "unknown"
         return "fresh"
     return "fresh" if dt > cutoff else "old"
