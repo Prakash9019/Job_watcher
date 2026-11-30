@@ -47,8 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="All-source ultra-fresh job sniping runner.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--minutes", "-m", type=int, default=60, help="Exact publication-age window in minutes applied to every enabled source")
-    p.add_argument("--ats-hours", type=int, default=None, help="Deprecated compatibility option; all sources use --minutes")
+    p.add_argument("--minutes", "-m", type=int, default=60, help="Publication-age window in minutes for high-velocity sources")
+    p.add_argument("--ats-hours", type=int, default=24, help="Freshness window in hours for company ATS boards (Greenhouse, Lever, Ashby)")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
     p.add_argument("--tier", "-t", choices=["all"], default="all", help="All enabled, registered sources are always scanned")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
@@ -74,6 +74,7 @@ def get_active_sources(args, settings) -> list[str]:
     return [s for s in ALL_SOURCE_NAMES if settings.enabled.get(s, True) and s in reg]
 
 
+ATS_SOURCES = {"greenhouse", "lever", "ashby"}
 STAGE_2_CATEGORIES = ["Freshness", "Location", "Experience", "Skills", "Applicants", "Score"]
 
 
@@ -153,7 +154,8 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
     now = datetime.now(timezone.utc)
 
     print(f"\n[{now.strftime('%Y-%m-%d %H:%M:%S UTC')}] Starting Snipe Cycle")
-    print(f"  Sources: {args.tier.upper()} | Strict freshness: <= {settings.freshness_minutes}m for every source | Max Apps: < {settings.max_applicants} when reported")
+    ats_info = f" (ATS Boards: <= {args.ats_hours}h)" if args.ats_hours else ""
+    print(f"  Freshness: <= {settings.freshness_minutes}m{ats_info} | Max Apps: < {settings.max_applicants}")
     print(f"  Active Sources ({len(active_sources)}): {', '.join(active_sources)}\n")
 
     new_matches = []
@@ -169,8 +171,10 @@ def run_snipe_cycle(args, settings, state: StateStore, reg: dict) -> list[dict]:
         source_logs = []
         source_ctx = Context(state=state, log=lambda m: (source_logs.append(str(m)), print(f"  {m}", flush=True)))
 
-        # One exact freshness policy for every adapter. No tier-specific exceptions.
-        source_settings = settings
+        if name in ATS_SOURCES and args.ats_hours:
+            source_settings = settings.with_(freshness_minutes=args.ats_hours * 60)
+        else:
+            source_settings = settings
 
         print(f"--> Querying {name}...", flush=True)
         raw_jobs = []

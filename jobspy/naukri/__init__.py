@@ -102,15 +102,18 @@ class Naukri(Scraper):
                 "remote": "true" if scraper_input.is_remote else None,
             }
             if seconds_old:
-                params["days"] = seconds_old // 86400  # Convert to days
+                days = max(1, seconds_old // 86400)  # Whole days (minimum 1 day = 24h)
+                params["days"] = days
+                params["jobAge"] = days
 
             params = {k: v for k, v in params.items() if v is not None}
             try:
                 log.debug(f"Sending request to {self.base_url} with params: {params}")
                 response = self.session.get(self.base_url, params=params, timeout=10)
                 if response.status_code not in range(200, 400):
-                    err = f"Naukri API response status code {response.status_code} - {response.text}"
+                    err = f"[Naukri] HTTP {response.status_code}: {response.text[:200]}"
                     log.error(err)
+                    print(f"  {err}", flush=True)
                     return JobResponse(jobs=job_list)
                 data = response.json()
                 job_details = data.get("jobDetails", [])
@@ -119,7 +122,9 @@ class Naukri(Scraper):
                     log.warning("No job details found in API response")
                     break
             except Exception as e:
-                log.error(f"Naukri API request failed: {str(e)}")
+                err = f"[Naukri] Request failed: {str(e)}"
+                log.error(err)
+                print(f"  {err}", flush=True)
                 return JobResponse(jobs=job_list)
 
             for job in job_details:

@@ -20,11 +20,12 @@ The filtering engine enforces strict candidate preferences across all scrapers, 
 
 ### A. Candidate Profile
 - **Candidate Name:** Loka Surya Prakash
+- **Target Roles:** Software Engineer, Full Stack Developer, Backend Developer, Frontend Developer, Python Developer, FastAPI Developer, Forward Deployed Engineer (FDE), AI/ML Engineer, Machine Learning Engineer, Applied AI Engineer.
 - **Experience Cap:** Strictly **0 to 2 Years** (`MAX_EXPERIENCE_YEARS = 2`). Any job requiring 3+, 4+, 5+ years or senior/staff/lead titles is rejected.
 - **Core Skills (Included):**
   - **Languages & Frameworks:** Python, FastAPI, Flask, React, Next.js, Node.js, Express, TypeScript, JavaScript, C++.
   - **Data & Storage:** SQL, PostgreSQL, MongoDB, Redis.
-  - **AI & Systems:** RAG, Agentic AI, LLM orchestration, Computer Vision, OCR, YOLO, SAHI, Distributed Systems, WebSockets, ZeroMQ.
+  - **AI & Systems:** Forward Deployed, AI/ML, Machine Learning, Deep Learning, RAG, Agentic AI, LLM orchestration, Computer Vision, OCR, YOLO, SAHI, Distributed Systems, WebSockets, ZeroMQ.
   - **Cloud & Infra:** AWS, GCP.
 
 ### B. Hard Excluded Skills & Stacks
@@ -150,19 +151,31 @@ flowchart TD
 
 ## 5. Live Funnel Baseline & Diagnostics
 
-### Initial Smoke Test Baseline
-- **Command:** `python snipe.py --minutes 60 --max-applicants 100`
-- **Raw Jobs Fetched:** **3,118**
-  - Greenhouse: 2,119
-  - Lever: 572
-  - Ashby: 425
-  - LinkedIn: 2
-  - Naukri: 0 *(Cloudflare reCAPTCHA)*
-  - Indeed: 0 *(No 60m postings)*
-- **Stage 1 Survivors:** **1,198** (1,920 dropped on titles: senior, internship, .NET/C#).
-- **Stage 2 Survivors:** **0**
-- **Diagnosis:** ATS boards (Greenhouse, Lever, Ashby) publish less frequently than high-velocity boards, so a strict 60-minute run can correctly return zero ATS matches. The older implementation concealed that by relaxing ATS freshness to 24 hours.
-- **Current policy:** Do not widen ATS freshness. Every configured ATS and remote source is queried, then its source timestamp is evaluated against the exact 60m/120m selected window. Zero matches are valid and must remain zero rather than showing jobs outside the requested window. Use the per-source funnel and drop telemetry to explain the outcome.
+### Live Multi-Source Verification (`snipe.py --minutes 240 --ats-hours 24 --max-applicants 100`)
+- **Total Raw Jobs Fetched:** **6,228**
+- **Stage 1 Survivors:** **2,210**
+- **Stage 2 Survivors:** **63**
+- **Brand New Matches:** **44** (Across LinkedIn, Indeed, and Himalayas)
+
+#### Per-Source Breakdown:
+| Source | Fetched | After Stage 1 | After Stage 2 | Brand New | Key Matches / Status |
+|---|---:|---:|---:|---:|---|
+| **LinkedIn** | 48 | 24 | 23 | **7** | Alliance Recruitment (*Forward Deployed Engineer*, 1h ago, 84 apps), PwC (*Full Stack Dev*, 9m ago), Seismic (*Software Engineer I*, 31m ago), Junior AI & Automation Engineer |
+| **Indeed** | 114 | 62 | 34 | **33** | UNISON Group (*AI/ML Engineer - Azure Databricks*), Quest Global (*Machine Learning Engineer: LLM*), Violet Infosystems (*AI Developer*), Next.js Developer, Python Developer |
+| **Himalayas** | 196 | 123 | 6 | **4** | Mercor (*AI Developer - Fully Remote*, 52m ago), Rise Data Labs (*AI Training Specialist*, 57m ago) |
+| **Greenhouse** | 3,514 | 968 | 0 | 0 | 11 active India-hiring tech boards (Groww, Rubrik, Coinbase, Databricks, HackerRank, Canonical, Cloudflare, Elastic, Stripe, etc.). Stage 2 dropped 954 due to 24h freshness window |
+| **Lever** | 562 | 305 | 0 | 0 | 8 active boards (Cred, Zeta, Porter, Palantir, Spotify, Binance, Crypto, Kinsta). Dropped on freshness |
+| **Ashby** | 1,002 | 388 | 0 | 0 | 12 active boards (Linear, Ramp, Notion, Replit, Sentry, Cursor, Perplexity, Cohere, Pika, Dust, Cognition, Atlan). Dropped on freshness |
+| **Naukri** | 0 | 0 | 0 | 0 | Logged explicit HTTP 406 (`recaptcha required`) diagnostic without silent crash |
+| **RemoteOK / WWR / Remotive / HN / YC / Jobicy** | 792 | 340 | 0 | 0 | Dropped on freshness / location lockouts (US-only) |
+
+#### Stage 2 Drop Reason Telemetry:
+- **Freshness:** 1,989 dropped (mostly remote/ATS jobs posted beyond the freshness window)
+- **Location:** 126 dropped (explicit US-only / Europe-only lockouts on Himalayas & ATS)
+- **Experience:** 24 dropped (anchor regex successfully rejected 3+ YoE roles like 4+ years)
+- **Skills:** 4 dropped (contained excluded stacks like .NET/C#)
+- **Applicants:** 0 dropped (all survivors were under 100 applicants)
+- **Score:** 4 dropped (low resume similarity)
 
 ---
 

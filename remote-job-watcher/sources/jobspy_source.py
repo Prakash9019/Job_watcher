@@ -37,14 +37,24 @@ def make_fetcher(site: str):
 
     def fetch(settings, ctx) -> list[dict]:
         jobs = {}
+        # Compute query hours (rounded up to nearest hour)
+        query_hours = max(1, (settings.freshness_minutes + 59) // 60)
         for term in settings.jobspy_terms:
-            kw = dict(site_name=[site], search_term=term, location=settings.location,
-                      results_wanted=settings.jobspy_results,
-                      hours_old=max(1, (settings.freshness_minutes + 59) // 60), country_indeed="india")
+            kw = dict(
+                site_name=[site],
+                search_term=term,
+                location=settings.location,
+                results_wanted=settings.jobspy_results,
+                hours_old=query_hours,
+                country_indeed="India",
+            )
             if site == "google":
                 kw["google_search_term"] = f"{term} jobs near {settings.location} posted within the last {settings.freshness_minutes} minutes"
-            for job in rows_to_jobs(_scrape(**kw), label):
-                jobs.setdefault(job["url"], job)
+            try:
+                for job in rows_to_jobs(_scrape(**kw), label):
+                    jobs.setdefault(job["url"], job)
+            except Exception as exc:
+                ctx.log(f"  [{label}] Query for '{term}' failed: {exc}")
         return list(jobs.values())
 
     return fetch

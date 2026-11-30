@@ -71,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--hours", "-H", type=float, default=None, help="Freshness window in hours (e.g. 1, 2, 4, 24)")
     p.add_argument("--minutes", "-m", type=int, default=120, help="Freshness window in minutes (default: 120m / 2h)")
+    p.add_argument("--ats-hours", type=int, default=24, help="Freshness window in hours for company ATS boards (Greenhouse, Lever, Ashby)")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
     p.add_argument("--interval", "-i", type=int, default=300, help="Polling interval in seconds between cycles (default: 300s / 5m)")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
@@ -190,12 +191,13 @@ def append_to_markdown_feed(jobs: list[dict], output_path: Path, freshness_mins:
         f.write("\n" + "\n".join(lines) + "\n")
 
 
-def run_watcher_cycle(active_sources, settings, state, reg, output_path: Path) -> list[dict]:
+def run_watcher_cycle(active_sources, settings, state, reg, output_path: Path, args=None) -> list[dict]:
     now = datetime.now(timezone.utc)
     now_local = datetime.now().strftime("%H:%M:%S")
 
+    ats_msg = f" (ATS: <= {args.ats_hours}h)" if args and args.ats_hours else ""
     print(f"\n{'=' * 80}")
-    print(f"[{now_local}] 🔄 Scanning {len(active_sources)} sources (Freshness: <= {settings.freshness_minutes}m | Max Apps: < {settings.max_applicants})")
+    print(f"[{now_local}] 🔄 Scanning {len(active_sources)} sources (Freshness: <= {settings.freshness_minutes}m{ats_msg} | Max Apps: < {settings.max_applicants})")
     print(f"{'=' * 80}")
 
     new_jobs = []
@@ -210,9 +212,10 @@ def run_watcher_cycle(active_sources, settings, state, reg, output_path: Path) -
             print("Not registered")
             continue
 
+        source_settings = settings.with_(freshness_minutes=args.ats_hours * 60) if args and args.ats_hours and name in {"greenhouse", "lever", "ashby"} else settings
         ctx = Context(state=state, log=lambda m: None)
         try:
-            raw_jobs = fetcher(settings, ctx)
+            raw_jobs = fetcher(source_settings, ctx)
             print(f"Fetched {len(raw_jobs)} listings")
             stats["fetched"] += len(raw_jobs)
         except Exception as exc:
@@ -222,7 +225,7 @@ def run_watcher_cycle(active_sources, settings, state, reg, output_path: Path) -
         for job in raw_jobs:
             if not running:
                 break
-            passed, reason = evaluate_job(job, settings, now)
+            passed, reason = evaluate_job(job, source_settings, now)
             if not passed:
                 continue
             stats["passed"] += 1
@@ -300,7 +303,7 @@ def main():
     while running:
         cycle_count += 1
         try:
-            run_watcher_cycle(active_sources, settings, state, reg, output_path)
+            run_watcher_cycle(active_sources, settings, state, reg, output_path, args)
         except Exception as exc:
             print(f"❌ Error during watcher cycle: {exc}", file=sys.stderr)
 

@@ -201,8 +201,12 @@ def freshness(job: dict, settings, now=None) -> str:
         # e.g., 2026-10-09 is 50 days in the past, so it must return 'old'.
         if dt.date() < cutoff.date():
             return "old"
-        # A calendar date (e.g. today) cannot establish that a job is younger than 24 hours.
-        # Day-only timestamps within today are 'unknown' for < 24h windows.
+        # If the job was posted today (or relative "today"/"just posted"), sources like Indeed/Naukri
+        # only report date-level precision (00:00:00 midnight). Treat today's date-only jobs as fresh
+        # so same-day postings are not dropped, relying on state store deduplication to prevent re-alerting.
+        src = source_slug(job.get("source", ""))
+        if src in ("indeed", "naukri"):
+            return "fresh"
         if settings.freshness_minutes < 1440:
             return "unknown"
         return "fresh"

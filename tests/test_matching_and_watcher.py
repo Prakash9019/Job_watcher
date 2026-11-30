@@ -356,3 +356,50 @@ def test_aiml_engineer_role_recognized():
     assert res["experience_match"] is True
     assert res["match_score"] >= 60
 
+
+def test_indeed_naukri_today_date_only_fresh():
+    import filters
+    from config import load_settings
+    from datetime import datetime, timezone
+    from models import make_job
+
+    settings = load_settings().with_(freshness_minutes=60, strict_freshness=True)
+    now = datetime(2026, 11, 30, 16, 0, tzinfo=timezone.utc)
+
+    # Today's date-only jobs from Indeed and Naukri must return "fresh"
+    indeed_today = make_job("Indeed", "Software Engineer", "Talentworq", "https://in.indeed.com/viewjob?jk=today1", posted="2026-11-30")
+    naukri_today = make_job("Naukri", "Backend Developer", "TechCorp", "https://www.naukri.com/job/today2", posted="2026-11-30")
+
+    assert filters.freshness(indeed_today, settings, now) == "fresh"
+    assert filters.freshness(naukri_today, settings, now) == "fresh"
+
+
+def test_indeed_naukri_past_date_only_old():
+    import filters
+    from config import load_settings
+    from datetime import datetime, timezone
+    from models import make_job
+
+    settings = load_settings().with_(freshness_minutes=240, strict_freshness=True)
+    now = datetime(2026, 11, 30, 16, 0, tzinfo=timezone.utc)
+
+    # Past date from Indeed must return "old"
+    indeed_old = make_job("Indeed", "Software Engineer", "Aptiv", "https://in.indeed.com/viewjob?jk=old1", posted="2026-10-09")
+    naukri_old = make_job("Naukri", "Software Engineer", "OldCo", "https://www.naukri.com/job/old2", posted="2026-10-09")
+
+    assert filters.freshness(indeed_old, settings, now) == "old"
+    assert filters.freshness(naukri_old, settings, now) == "old"
+
+
+def test_snipe_ats_hours_flag():
+    import snipe
+    parser = snipe.build_parser()
+    args = parser.parse_args(["--minutes", "240", "--ats-hours", "24", "--max-applicants", "100"])
+    assert args.minutes == 240
+    assert args.ats_hours == 24
+    assert args.max_applicants == 100
+    assert "greenhouse" in snipe.ATS_SOURCES
+    assert "lever" in snipe.ATS_SOURCES
+    assert "ashby" in snipe.ATS_SOURCES
+
+

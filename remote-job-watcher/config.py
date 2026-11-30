@@ -215,7 +215,11 @@ def load_company_boards(path) -> dict:
     result = {"greenhouse": [], "lever": [], "ashby": []}
     path = Path(path)
     if not path.exists():
-        return result
+        fallback = path.with_name("company_boards.example.json")
+        if fallback.exists():
+            path = fallback
+        else:
+            return result
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, OSError):
