@@ -47,6 +47,7 @@ if str(WATCHER_DIR) not in sys.path:
 
 import config
 import filters
+from output import normalize_location
 from sources import Context, registry, ALL_SOURCE_NAMES
 from state_store import StateStore
 from jobspy.matcher import evaluate_job_match
@@ -75,10 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hn-hours", type=int, default=720, help="Freshness window in hours for Hacker News monthly thread (default: 720h = 30d)")
     p.add_argument("--remoteok-hours", type=int, default=168, help="Freshness window in hours for RemoteOK (default: 168h = 7d)")
     p.add_argument("--max-applicants", "-a", type=int, default=100, help="Reject jobs with >= N applicants")
-    p.add_argument("--interval", "-i", type=int, default=300, help="Polling interval in seconds between cycles (default: 300s / 5m)")
+    p.add_argument("--interval", "--poll-interval", "-i", type=int, default=300, help="Polling interval in seconds between cycles (default: 300s / 5m)")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
     p.add_argument("--once", action="store_true", help="Run one scan cycle and exit (no continuous loop)")
-    p.add_argument("--min-score", type=int, default=30, help="Minimum relevance score")
+    p.add_argument("--min-score", type=int, default=65, help="Minimum relevance score")
     p.add_argument("--output", "-o", default="LIVE_JOBS_FEED.md", help="Markdown output feed file")
     p.add_argument("--allow-unknown-dates", action="store_true", help="Allow postings where the date is unverified or missing")
     p.add_argument("--reset-state", action="store_true", help="Clear seen jobs cache before running")
@@ -116,14 +117,18 @@ def evaluate_job(job: dict, settings, now=None) -> tuple[bool, str]:
     desc = job.get("description", "")
 
     # Stage 1: Card-level checks
+    if filters.company_excluded(job, settings):
+        return False, "Blocked / AI-trainer spam company"
     if filters.is_internship(job):
         return False, "Internship / Trainee"
     if filters.is_excluded_skill(job, settings):
         return False, "Excluded stack (.NET/C#/PHP/Angular/Flutter)"
     if filters.is_non_tech(job):
-        return False, "Non-technical role (sales/support/marketing/HR)"
+        return False, "Non-technical / AI-trainer role"
     if filters.title_excluded(title, settings):
         return False, "Excluded title / Seniority"
+    if not filters.is_target_role_title(job, settings):
+        return False, "Title not in target engineering/AI whitelist"
 
     # Stage 2: Detail-level checks
     f_status = filters.freshness(job, settings, now)
@@ -162,7 +167,7 @@ def print_job_alert(job: dict, index: int, total: int):
     comp = job.get("company") or "Unknown Company"
     title = job.get("title") or "Unknown Role"
     source = job.get("source") or "Unknown"
-    loc = job.get("location") or "Remote / India"
+    loc = normalize_location(job.get("location")) or "Remote / India"
     posted = job.get("posted_at_display") or "Recent"
     apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unverified")
     score = job.get("match_score", "N/A")
@@ -201,7 +206,7 @@ def append_to_markdown_feed(jobs: list[dict], output_path: Path, freshness_mins:
         comp = (job.get("company") or "Unknown").replace("|", "-")
         role = (job.get("title") or "Unknown").replace("|", "-")
         src = job.get("source") or "Unknown"
-        loc = (job.get("location") or "Remote/India").replace("|", "-")
+        loc = (normalize_location(job.get("location")) or "Remote/India").replace("|", "-")
         posted = job.get("posted_at_display") or "Recent"
         apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unverified")
         score = job.get("match_score", 0)

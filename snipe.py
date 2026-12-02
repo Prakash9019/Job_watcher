@@ -36,6 +36,7 @@ if str(WATCHER_DIR) not in sys.path:
 
 import config
 import filters
+from output import normalize_location
 from sources import Context, registry, ALL_SOURCE_NAMES
 from state_store import StateStore
 from jobspy.matcher import evaluate_job_match
@@ -55,9 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tier", "-t", choices=["all"], default="all", help="All enabled, registered sources are always scanned")
     p.add_argument("--sources", "-s", help="Comma-separated subset of sources to query")
     p.add_argument("--output", "-o", default="CONSOLIDATED_JOBS_1H.md", help="Markdown output report path")
-    p.add_argument("--min-score", type=int, default=30, help="Minimum relevance score")
+    p.add_argument("--min-score", type=int, default=65, help="Minimum relevance score")
     p.add_argument("--loop", action="store_true", help="Poll continuously in a loop")
-    p.add_argument("--interval", type=int, default=1800, help="Seconds between cycles in loop mode")
+    p.add_argument("--interval", "--poll-interval", type=int, default=1800, help="Seconds between cycles in loop mode")
     p.add_argument("--reset-state", action="store_true", help="Reset seen jobs cache before running")
     return p
 
@@ -98,6 +99,9 @@ def get_source_freshness_minutes(name: str, args, settings) -> int:
 def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
     """Stage 1: Card-level checks (0 network requests)."""
     title = job.get("title", "")
+    if filters.company_excluded(job, settings):
+        return False, "Blocked / AI-trainer spam company excluded"
+
     if filters.is_internship(job):
         return False, "Internship / Trainee excluded"
 
@@ -105,10 +109,13 @@ def evaluate_stage_1(job: dict, settings) -> tuple[bool, str]:
         return False, "Excluded technology stack (.NET, C#, PHP, Angular, Flutter, etc.)"
 
     if filters.is_non_tech(job):
-        return False, "Non-technical role excluded (sales, support, marketing, HR, etc.)"
+        return False, "Non-technical / AI-trainer role excluded"
 
     if filters.title_excluded(title, settings):
         return False, "Excluded title / seniority keyword"
+
+    if not filters.is_target_role_title(job, settings):
+        return False, "Title does not match target engineering/AI whitelist"
 
     return True, "Passed Stage 1"
 
@@ -338,7 +345,7 @@ def write_markdown_report(new_jobs: list[dict], output_path: Path, args, setting
         for i, job in enumerate(new_jobs, 1):
             comp = (job.get("company") or "Unknown").replace("|", "-")
             role = (job.get("title") or "Unknown").replace("|", "-")
-            loc = (job.get("location") or "Remote/Not specified").replace("|", "-")
+            loc = (normalize_location(job.get("location")) or "Remote/Not specified").replace("|", "-")
             src = job.get("source", "Unknown")
             posted = job.get("posted_at_display") or "Recent"
             apps = job.get("applicants_display") or (str(job.get("applicants")) if job.get("applicants") is not None else "Unknown / unverified")

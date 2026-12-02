@@ -16,7 +16,15 @@ def parse(data) -> list[dict]:
             continue
         loc = item.get("locationRestrictions") or item.get("location") or ""
         if isinstance(loc, list):
-            loc = ", ".join(str(x) for x in loc)
+            parts = [str(x).strip() for x in loc if str(x).strip()]
+            if len(parts) > 5 and any("india" in p.lower() for p in parts):
+                loc = "Global / India (Remote)"
+            else:
+                loc = ", ".join(parts)
+        elif isinstance(loc, str):
+            parts = [p.strip() for p in loc.split(",") if p.strip()]
+            if len(parts) > 5 and any("india" in p.lower() for p in parts):
+                loc = "Global / India (Remote)"
         company = item.get("companyName") or item.get("company_name") or (item.get("company") or {}).get("name")
         tags = item.get("categories") if isinstance(item.get("categories"), list) else item.get("tags")
         url = item.get("applicationLink") or item.get("url") or item.get("jobUrl") or item.get("guid")

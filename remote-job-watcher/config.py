@@ -44,13 +44,34 @@ EXCLUDE_SKILLS = [
     "articulate", "e-learning", "elearning",
 ]
 
+# Strict Stage 1 target-role title whitelist (title must match at least one)
+TARGET_TITLE_WHITELIST = [
+    "software engineer", "software developer", "sde",
+    "full stack", "fullstack", "full-stack",
+    "backend", "back-end", "frontend", "front-end",
+    "web developer", "react", "react native", "node", "python",
+    "ai engineer", "ml engineer", "ai/ml", "machine learning",
+    "applied ai", "computer vision", "genai", "llm", "agentic",
+    "forward deployed", "fde", "platform engineer", "product engineer",
+    "founding engineer", "mobile developer",
+]
+
 NON_TECH_TITLES = [
     "sales", "account executive", "customer support", "support specialist",
     "recruiter", "talent acquisition", "marketing", "business development",
-    "human resources", "finance", "legal", "operations manager"
+    "human resources", "finance", "legal", "operations manager",
 ]
 
-# Title exclusions: internships, senior levels, excluded skills, non-technical roles
+SPAM_AND_NON_SW_TITLES = [
+    "ai trainer", "freelance", "evaluator", "reviewer", "red team", "redteaming",
+    "language specialist", "dialect", "voice acting", "data collector", "data contributor",
+    "phd", "professor", "it trainer", "moderator", "seo", "editorial", "writer",
+    "gearset", "cae", "vmc", "test automation", "qi engineer", "playwright",
+    "system administrator", "oracle cpq", "rpg developer", "perl", "value engineer",
+    "tools consultant", "advisor", "management professional",
+]
+
+# Title exclusions: internships, senior levels, excluded skills, non-technical & spam roles
 TITLE_EXCLUDE_KEYWORDS = [
     # Seniority exclusions (candidate has 0-2 years of experience)
     "senior", "sr.", "sr ", "lead", "principal", "staff", "manager", "director", "head of",
@@ -64,14 +85,22 @@ TITLE_EXCLUDE_KEYWORDS = [
     "recruiter", "recruitment", "talent acquisition", "human resources", "hr executive",
     "mechanical", "civil", "electrical engineer", "hardware lab",
     "sales executive", "business development executive", "bde", "accountant", "content writer",
-] + NON_TECH_TITLES + EXCLUDE_SKILLS
+] + NON_TECH_TITLES + SPAM_AND_NON_SW_TITLES + EXCLUDE_SKILLS
 
 COMPANY_EXCLUDE_KEYWORDS = ["scoutit", "Crossing Hurdles"]
+
+# Freelance AI-trainer / gig spam companies (blocked unless explicitly core SWE/ML role)
+AI_TRAINER_SPAM_COMPANIES = [
+    "mercor", "invisible technologies", "outlier", "dataannotation", "scale ai",
+]
 
 # Explicit remote-eligibility exclusions. A job whose location/tags state any of these is
 # rejected even if it also says "remote" (checked before the remote-keyword acceptance).
 REMOTE_EXCLUDE_KEYWORDS = [
     "united states only", "us only", "u.s. only", "usa only", "must be based in us",
+    "remote - usa", "remote, usa", "remote usa", "remote (usa)", "usa - remote",
+    "remote - united states", "remote, united states", "united states - remote",
+    "remote - us", "remote, us", "us - remote",
     "north america only", "canada only", "uk only", "europe only", "eu only",
     "germany only", "australia only",
 ]
@@ -80,7 +109,7 @@ ELIGIBILITY_SCORE_KEYWORDS = ["india", "worldwide", "global", "anywhere"]
 EXCEL_OUTPUT = str(BASE_DIR / "output" / "jobs.xlsx")
 
 # Relevance scoring. A job must score at least MIN_MATCH_SCORE to be printed.
-MIN_MATCH_SCORE = 20
+MIN_MATCH_SCORE = 65
 SCORE_TITLE_KEYWORD = 50          # a target keyword appears in the title
 SCORE_BODY_KEYWORD = 20           # a target keyword appears only in description/tags
 SCORE_SERVER_FILTERED = 20        # source already keyword-matched server-side
@@ -165,7 +194,9 @@ class Settings:
     remote_exclude: list = field(default_factory=lambda: list(REMOTE_EXCLUDE_KEYWORDS))
     eligibility_score_keywords: list = field(default_factory=lambda: list(ELIGIBILITY_SCORE_KEYWORDS))
     title_exclude: list = field(default_factory=lambda: list(TITLE_EXCLUDE_KEYWORDS))
+    target_title_whitelist: list = field(default_factory=lambda: list(TARGET_TITLE_WHITELIST))
     company_exclude: list = field(default_factory=lambda: list(COMPANY_EXCLUDE_KEYWORDS))
+    spam_ai_companies: list = field(default_factory=lambda: list(AI_TRAINER_SPAM_COMPANIES))
     excluded_skills: list = field(default_factory=lambda: list(EXCLUDE_SKILLS))
     min_match_score: int = MIN_MATCH_SCORE
     score_title_keyword: int = SCORE_TITLE_KEYWORD

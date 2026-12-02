@@ -17,6 +17,20 @@ def now_ist() -> str:
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
+def normalize_location(loc) -> str:
+    """Collapse excessively long multi-country location lists (>5 countries including India)
+    into 'Global / India (Remote)' so Markdown tables never wrap or break."""
+    if isinstance(loc, list):
+        parts = [str(x).strip() for x in loc if str(x).strip()]
+        loc_str = ", ".join(parts)
+    else:
+        loc_str = str(loc or "").strip()
+        parts = [p.strip() for p in loc_str.split(",") if p.strip()]
+    if len(parts) > 5 and any("india" in p.lower() for p in parts):
+        return "Global / India (Remote)"
+    return loc_str
+
+
 def _save_to_excel(job: dict, settings, discovered_at: str):
     path = Path(settings.excel_output)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +70,7 @@ def _save_to_excel(job: dict, settings, discovered_at: str):
     ws.cell(row=row_idx, column=2, value=job.get("source", ""))
     ws.cell(row=row_idx, column=3, value=job.get("title", ""))
     ws.cell(row=row_idx, column=4, value=job.get("company", ""))
-    ws.cell(row=row_idx, column=5, value=job.get("location") or "not stated")
+    ws.cell(row=row_idx, column=5, value=normalize_location(job.get("location")) or "not stated")
     ws.cell(row=row_idx, column=6, value=job.get("posted_at") or "unknown")
     ws.cell(row=row_idx, column=7, value=job.get("match_score", ""))
     
@@ -81,7 +95,7 @@ def format_job(job: dict, duplicate_of: str | None = None, first_seen: str | Non
     score = job.get("match_score")
     lines = [BAR, "NEW JOB FOUND", BAR,
              f"Source: {job['source']}", f"Title: {job['title']}", f"Company: {job['company']}",
-             f"Location: {job.get('location') or 'not stated'}",
+             f"Location: {normalize_location(job.get('location')) or 'not stated'}",
              f"Posted: {posted}",
              f"First seen by watcher: {first_seen or now_ist()} (Asia/Kolkata)",
              f"Match score: {score if score is not None else 'n/a'}",

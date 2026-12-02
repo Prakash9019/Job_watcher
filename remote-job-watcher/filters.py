@@ -28,17 +28,87 @@ def _contains_any(text: str, keywords, plural=False) -> bool:
     return any(k.strip() and _pattern(k, plural).search(text) for k in keywords)
 
 
+TARGET_TITLE_WHITELIST = [
+    "software engineer", "software developer", "sde",
+    "full stack", "fullstack", "full-stack",
+    "backend", "back-end", "frontend", "front-end",
+    "web developer", "react", "react native", "node", "python",
+    "ai engineer", "ml engineer", "ai/ml", "machine learning",
+    "applied ai", "computer vision", "genai", "llm", "agentic",
+    "forward deployed", "fde", "platform engineer", "product engineer",
+    "founding engineer", "mobile developer",
+]
+
 NON_TECH_TITLES = [
     "sales", "account executive", "customer support", "support specialist",
     "recruiter", "talent acquisition", "marketing", "business development",
-    "human resources", "finance", "legal", "operations manager"
+    "human resources", "finance", "legal", "operations manager",
+    "ai trainer", "freelance", "evaluator", "reviewer", "red team", "redteaming",
+    "language specialist", "dialect", "voice acting", "data collector", "data contributor",
+    "phd", "professor", "it trainer", "moderator", "seo", "editorial", "writer",
+    "gearset", "cae", "vmc", "test automation", "qi engineer", "playwright",
+    "system administrator", "oracle cpq", "rpg developer", "perl", "value engineer",
+    "tools consultant", "advisor", "management professional",
+]
+
+AI_TRAINER_SPAM_COMPANIES = [
+    "mercor", "invisible technologies", "outlier", "dataannotation", "scale ai",
+]
+
+_CORE_SWE_ML_TITLES = [
+    "software engineer", "software developer", "sde",
+    "ml engineer", "machine learning engineer", "ai/ml engineer", "applied ai engineer",
+    "full stack engineer", "full-stack engineer", "fullstack engineer",
+    "backend engineer", "back-end engineer", "frontend engineer", "front-end engineer",
+    "platform engineer", "infrastructure engineer",
+]
+
+_TRAINER_SPAM_SIGNALS = [
+    "ai trainer", "train ai", "trainer", "freelance", "rlhf", "annotation",
+    "data labeling", "rubric", "evaluator", "reviewer", "red team", "redteaming",
+    "/hr", "per hour", "hourly", "bounty", "gig", "model training", "prompt engineer",
 ]
 
 
+def is_target_role_title(job_or_title: dict | str, settings=None) -> bool:
+    """True only if title matches at least one engineering/AI target-role keyword."""
+    title = job_or_title.get("title", "") if isinstance(job_or_title, dict) else str(job_or_title or "")
+    whitelist = getattr(settings, "target_title_whitelist", None) or TARGET_TITLE_WHITELIST
+    return _contains_any(f" {title} ", whitelist, plural=True)
+
+
 def is_non_tech(job_or_title: dict | str) -> bool:
-    """Strictly reject non-engineering/non-tech roles (sales, support, HR, marketing, legal, etc.)."""
+    """Strictly reject non-engineering/non-tech/AI-trainer spam roles."""
     title = job_or_title.get("title", "") if isinstance(job_or_title, dict) else str(job_or_title)
     return _contains_any(f" {title} ", NON_TECH_TITLES, plural=True)
+
+
+def is_ai_trainer_spam(job_or_company: dict | str, settings=None, title: str = "", description: str = "") -> bool:
+    """Reject freelance AI-trainer spam companies unless explicitly a core SWE/ML role with no trainer signals."""
+    if isinstance(job_or_company, dict):
+        company = str(job_or_company.get("company") or "")
+        title = str(job_or_company.get("title") or title)
+        description = str(job_or_company.get("description") or description)
+    else:
+        company = str(job_or_company or "")
+
+    c_low = company.lower().strip()
+    if not c_low:
+        return False
+
+    spam_cos = getattr(settings, "spam_ai_companies", None) or AI_TRAINER_SPAM_COMPANIES
+    if not any(sc.lower() in c_low for sc in spam_cos if sc.strip()):
+        return False
+
+    combined = f" {title} {description} ".lower()
+    if any(sig in combined for sig in _TRAINER_SPAM_SIGNALS):
+        return True
+
+    # For Mercor / Outlier / DataAnnotation / Invisible Technologies / Scale AI:
+    # only allow through if title is explicitly a core SWE or ML engineering role
+    if title and _contains_any(f" {title} ", _CORE_SWE_ML_TITLES, plural=True):
+        return False
+    return True
 
 
 def title_excluded(title: str, settings) -> bool:
@@ -47,9 +117,14 @@ def title_excluded(title: str, settings) -> bool:
     return _contains_any(f" {title} ", settings.title_exclude)
 
 
-def company_excluded(company: str, settings) -> bool:
+def company_excluded(company_or_job: str | dict, settings, title: str = "", description: str = "") -> bool:
+    company = str(company_or_job.get("company") or "") if isinstance(company_or_job, dict) else str(company_or_job or "")
     c = company.lower()
-    return any(k.lower() in c for k in settings.company_exclude if k.strip())
+    if any(k.lower() in c for k in settings.company_exclude if k.strip()):
+        return True
+    if isinstance(company_or_job, dict) or title or description:
+        return is_ai_trainer_spam(company_or_job, settings, title=title, description=description)
+    return False
 
 
 def is_internship(job: dict) -> bool:
@@ -169,11 +244,24 @@ def location_ineligible(job: dict, settings) -> bool:
     return _contains_any(_location_text(job), settings.remote_exclude)
 
 
+_FOREIGN_REGION_KEYWORDS = [
+    "usa", "u.s.a", "united states", "us", "u.s.", "north america",
+    "canada", "uk", "united kingdom", "europe", "eu", "germany",
+    "france", "australia", "brazil", "latam", "emea",
+]
+_INDIA_OR_GLOBAL_KEYWORDS = ["india", "worldwide", "global", "anywhere", "asia", "apac"]
+
+
 def location_ok(job: dict, settings) -> bool:
     if location_ineligible(job, settings):
         return False  # explicit region lock-out beats any 'remote' mention
     if source_slug(job["source"]) not in settings.location_checked:
         return True  # location already applied by the source's own query
+    loc_text = _location_text(job)
+    # Reject foreign country/region remote lockouts (e.g. 'Remote - USA', 'Remote (US)')
+    # unless India / Global / Worldwide / APAC is also explicitly supported.
+    if loc_text and _contains_any(loc_text, _FOREIGN_REGION_KEYWORDS) and not _contains_any(loc_text, _INDIA_OR_GLOBAL_KEYWORDS):
+        return False
     loc = (job.get("location") or "").strip()
     if not loc:
         tags_text = " ".join(job.get("tags", []))
@@ -252,8 +340,11 @@ def freshness(job: dict, settings, now=None) -> str:
 
 def evaluate(job: dict, settings, now=None) -> str:
     """Return 'ok', 'old', 'unknown_date', 'excluded' or 'nomatch'."""
-    # 1. Title or Company exclusion
-    if title_excluded(job["title"], settings) or company_excluded(job["company"], settings):
+    # 1. Title, Target Whitelist, or Company exclusion
+    if title_excluded(job["title"], settings) or company_excluded(job, settings):
+        return "excluded"
+
+    if not is_target_role_title(job, settings):
         return "excluded"
     
     # 2. Strict Internship rejection

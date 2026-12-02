@@ -2,10 +2,45 @@ import re
 from typing import Dict, List, Any, Optional, Tuple
 from jobspy.resume import CANDIDATE_RESUME
 
+TARGET_TITLE_WHITELIST = [
+    "software engineer", "software developer", "sde",
+    "full stack", "fullstack", "full-stack",
+    "backend", "back-end", "frontend", "front-end",
+    "web developer", "react", "react native", "node", "python",
+    "ai engineer", "ml engineer", "ai/ml", "machine learning",
+    "applied ai", "computer vision", "genai", "llm", "agentic",
+    "forward deployed", "fde", "platform engineer", "product engineer",
+    "founding engineer", "mobile developer",
+]
+
+AI_TRAINER_SPAM_COMPANIES = [
+    "mercor", "invisible technologies", "outlier", "dataannotation", "scale ai",
+]
+
+_CORE_SWE_ML_TITLES = [
+    "software engineer", "software developer", "sde",
+    "ml engineer", "machine learning engineer", "ai/ml engineer", "applied ai engineer",
+    "full stack engineer", "full-stack engineer", "fullstack engineer",
+    "backend engineer", "back-end engineer", "frontend engineer", "front-end engineer",
+    "platform engineer", "infrastructure engineer",
+]
+
+_TRAINER_SPAM_SIGNALS = [
+    "ai trainer", "train ai", "trainer", "freelance", "rlhf", "annotation",
+    "data labeling", "rubric", "evaluator", "reviewer", "red team", "redteaming",
+    "/hr", "per hour", "hourly", "bounty", "gig", "model training", "prompt engineer",
+]
+
 NON_TECH_TITLES = [
     "sales", "account executive", "customer support", "support specialist",
     "recruiter", "talent acquisition", "marketing", "business development",
-    "human resources", "finance", "legal", "operations manager"
+    "human resources", "finance", "legal", "operations manager",
+    "ai trainer", "freelance", "evaluator", "reviewer", "red team", "redteaming",
+    "language specialist", "dialect", "voice acting", "data collector", "data contributor",
+    "phd", "professor", "it trainer", "moderator", "seo", "editorial", "writer",
+    "gearset", "cae", "vmc", "test automation", "qi engineer", "playwright",
+    "system administrator", "oracle cpq", "rpg developer", "perl", "value engineer",
+    "tools consultant", "advisor", "management professional",
 ]
 
 NON_TECH_EXCLUDE_KEYWORDS = [
@@ -129,6 +164,23 @@ def evaluate_job_match(job_dict: Dict[str, Any], candidate_resume: Dict[str, Any
                     "reasons": [f"Internship posting excluded: found '{dikw}' in description."]
                 }
 
+    # 1b. AI-TRAINER / GIG SPAM COMPANY EXCLUSION
+    company = str(job_dict.get("company") or "").strip()
+    comp_low = company.lower()
+    if comp_low and any(sc in comp_low for sc in AI_TRAINER_SPAM_COMPANIES):
+        combined_text = f" {title} {description} ".lower()
+        has_spam_signal = any(sig in combined_text for sig in _TRAINER_SPAM_SIGNALS)
+        is_core_swe = any(_check_pattern(ct, title_padded) for ct in _CORE_SWE_ML_TITLES)
+        if has_spam_signal or not is_core_swe:
+            return {
+                "match_score": 0,
+                "match_status": "COMPANY_EXCLUDED",
+                "experience_match": False,
+                "matched_skills": [],
+                "missing_skills": [],
+                "reasons": [f"AI-trainer/gig spam company excluded: '{company}'."]
+            }
+
     # 2. STRICT EXCLUDED SKILLS CHECK (.NET, C#, PHP, Angular, Flutter, etc.)
     for eskill in excluded_skills:
         if _check_pattern(eskill, title_padded):
@@ -141,7 +193,7 @@ def evaluate_job_match(job_dict: Dict[str, Any], candidate_resume: Dict[str, Any
                 "reasons": [f"Excluded technology in title: '{eskill}'."]
             }
 
-    # 3. NON-TECH ROLE EXCLUSION
+    # 3. NON-TECH & SPAM ROLE EXCLUSION
     for ntk in NON_TECH_EXCLUDE_KEYWORDS:
         if _check_pattern(ntk, title_padded):
             return {
@@ -152,6 +204,17 @@ def evaluate_job_match(job_dict: Dict[str, Any], candidate_resume: Dict[str, Any
                 "missing_skills": [],
                 "reasons": [f"Non-technical role excluded: '{ntk}'."]
             }
+
+    # 3b. STRICT TARGET-ROLE TITLE WHITELIST
+    if not any(_check_pattern(wt, title_padded) for wt in TARGET_TITLE_WHITELIST):
+        return {
+            "match_score": 0,
+            "match_status": "TITLE_NOT_TARGET",
+            "experience_match": False,
+            "matched_skills": [],
+            "missing_skills": [],
+            "reasons": [f"Title '{title}' does not match target engineering/AI roles."]
+        }
 
     # 4. EXPERIENCE CHECK (Strictly <= candidate_exp, e.g. <= 2 years)
     req_exp = parse_experience_required(full_text)

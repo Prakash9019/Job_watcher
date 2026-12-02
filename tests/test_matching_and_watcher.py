@@ -539,3 +539,141 @@ def test_non_tech_titles_blocked():
         assert filters.title_excluded(role, settings) is False, f"False positive in title_excluded: {role}"
 
 
+def test_poll_interval_alias():
+    import watcher
+    import snipe
+
+    w_args = watcher.build_parser().parse_args(
+        ["--poll-interval", "1800", "--minutes", "60", "--ats-hours", "72", "--max-applicants", "100"]
+    )
+    assert w_args.interval == 1800
+    assert w_args.minutes == 60
+    assert w_args.ats_hours == 72
+    assert w_args.max_applicants == 100
+
+    s_args = snipe.build_parser().parse_args(["--poll-interval", "900", "--loop"])
+    assert s_args.interval == 900
+    assert s_args.loop is True
+
+
+def test_strict_stage1_whitelist_and_spam_blocks():
+    import snipe
+    import watcher
+    from config import load_settings
+    from models import make_job
+    from jobspy.matcher import evaluate_job_match
+
+    settings = load_settings().with_(freshness_minutes=120, max_applicants=100, min_match_score=65)
+
+    # 1. Spam / AI-trainer gigs & non-software titles MUST be rejected
+    rejected_cases = [
+        ("Mercor", "AI Developer - Fully Remote | Up to $140/hr", "Train AI models with RLHF."),
+        ("Mercor", "Software Engineer (AI Trainer)", "Evaluate AI responses hourly."),
+        ("Outlier", "Coding Evaluator", "Freelance Python reviewer."),
+        ("DataAnnotation", "Python Programmer - AI Trainer", "Model training and annotation."),
+        ("Acme Manufacturing", "Gearset Design", "CAD modeling for mechanical gearset."),
+        ("CNC Works", "VMC Programmer", "3-axis VMC machining programmer."),
+        ("QA Labs", "QI Engineer with Playwright", "Test automation using Playwright."),
+        ("Johnson Controls", "Oracle CPQ Specialist", "CPQ pricing configuration."),
+        ("Wipro", "Tools Consultant L1", "Enterprise tool advisory."),
+        ("bp", "Data Advisor", "Advisory role."),
+        ("BT Group", "Technical Management Professional", "Technical management."),
+        ("WebCo", "SEO Specialist", "Search engine optimization."),
+    ]
+    for company, title, desc in rejected_cases:
+        job = make_job(
+            "LinkedIn", title, company, f"https://example.com/{abs(hash((company, title)))}",
+            location="India", posted="10 minutes ago", description=desc, applicants=10,
+        )
+        s1_ok, s1_reason = snipe.evaluate_stage_1(job, settings)
+        assert s1_ok is False, f"Stage 1 failed to reject: {company} - {title}"
+        w_ok, _ = watcher.evaluate_job(job, settings)
+        assert w_ok is False, f"watcher.py failed to reject: {company} - {title}"
+        m_res = evaluate_job_match(job)
+        assert m_res["match_status"] != "MATCH", f"matcher.py failed to reject: {company} - {title}"
+
+    # 2. Target engineering / AI roles MUST pass Stage 1, Stage 2, and matcher
+    passing_titles = [
+        "Full Stack AI Engineer",
+        "React Native Developer",
+        "Software Engineer - AI",
+    ]
+    for idx, title in enumerate(passing_titles):
+        job = make_job(
+            "LinkedIn", title, "RealTech", f"https://example.com/pass/{idx}",
+            location="Bengaluru, India", posted="15 minutes ago",
+            description="Building production systems with Python, React, TypeScript, Node.js, FastAPI, AI/ML. 1-2 years experience.",
+            applicants=12,
+        )
+        passed, reason, _ = snipe.evaluate_job(job, settings)
+        assert passed is True, f"snipe failed to pass {title}: {reason}"
+        w_passed, w_reason = watcher.evaluate_job(job, settings)
+        assert w_passed is True, f"watcher failed to pass {title}: {w_reason}"
+        m_res = evaluate_job_match(job)
+        assert m_res["match_status"] == "MATCH", f"matcher failed to pass {title}: {m_res}"
+
+
+def test_remote_usa_rejected_and_min_score_65():
+    import snipe
+    import filters
+    from config import load_settings
+    from models import make_job
+
+    settings = load_settings().with_(freshness_minutes=1440, max_applicants=100)
+    assert settings.min_match_score == 65
+    assert snipe.build_parser().parse_args([]).min_score == 65
+
+    # Remote - USA must be rejected in Stage 2 location checks (e.g. Coinbase)
+    us_remote_job = make_job(
+        "Greenhouse", "Software Engineer-1", "Coinbase",
+        "https://www.coinbase.com/careers/positions/123",
+        location="Remote - USA", posted="1 hour ago",
+        description="1-2 years Python backend engineering.", is_remote=True,
+    )
+    assert filters.location_ok(us_remote_job, settings) is False
+    passed, reason, _ = snipe.evaluate_job(us_remote_job, settings)
+    assert passed is False
+    assert "Ineligible region" in reason
+
+    # Score below 65 (e.g. 50) must be rejected
+    low_score_job = make_job(
+        "Greenhouse", "Software Engineer", "Startup",
+        "https://boards.greenhouse.io/startup/jobs/1",
+        location="Remote", posted="2 days ago",
+        description="Python backend role.", is_remote=True,
+    )
+    # Force freshness_minutes=1440 -> posted 2 days ago is old; test direct score gate with 7d window and score=50
+    settings_7d = settings.with_(freshness_minutes=168 * 60)
+    # Title keyword (+50) + non-India location (+0) + fresh (+15) = 65; test explicit unknown-date or non-fresh score=50
+    settings_no_strict = settings_7d.with_(strict_freshness=False)
+    low_score_no_date = make_job(
+        "Greenhouse", "Software Engineer", "Startup",
+        "https://boards.greenhouse.io/startup/jobs/2",
+        location="Remote", posted=None,
+        description="Python backend role.", is_remote=True,
+    )
+    assert filters.score_job(low_score_no_date, settings_no_strict) == 50
+    passed_low, reason_low, _ = snipe.evaluate_job(low_score_no_date, settings_no_strict)
+    assert passed_low is False
+    assert "Score below threshold" in reason_low
+
+
+def test_himalayas_multi_country_location_normalization():
+    from sources import himalayas_source
+    import output
+
+    many_countries = ["Australia", "Canada", "Germany", "India", "UK", "USA", "Singapore"]
+    (h,) = himalayas_source.parse({
+        "jobs": [{
+            "title": "Full Stack AI Engineer",
+            "companyName": "GlobalCo",
+            "applicationLink": "https://himalayas.app/j/multi",
+            "pubDate": 1790000000,
+            "locationRestrictions": many_countries,
+        }]
+    })
+    assert h["location"] == "Global / India (Remote)"
+    assert output.normalize_location(", ".join(many_countries)) == "Global / India (Remote)"
+    assert output.normalize_location("India, UAE") == "India, UAE"
+
+
