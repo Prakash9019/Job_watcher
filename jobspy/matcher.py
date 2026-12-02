@@ -13,6 +13,10 @@ TARGET_TITLE_WHITELIST = [
     "founding engineer", "mobile developer",
 ]
 
+ALWAYS_BLOCKED_COMPANIES = [
+    "mercor", "invisible technologies", "outlier", "dataannotation",
+]
+
 AI_TRAINER_SPAM_COMPANIES = [
     "mercor", "invisible technologies", "outlier", "dataannotation", "scale ai",
 ]
@@ -37,10 +41,11 @@ NON_TECH_TITLES = [
     "human resources", "finance", "legal", "operations manager",
     "ai trainer", "freelance", "evaluator", "reviewer", "red team", "redteaming",
     "language specialist", "dialect", "voice acting", "data collector", "data contributor",
-    "phd", "professor", "it trainer", "moderator", "seo", "editorial", "writer",
+    "phd", "professor", "it trainer", "moderator", "seo", "content creator", "editorial", "writer",
     "gearset", "cae", "vmc", "test automation", "qi engineer", "playwright",
-    "system administrator", "oracle cpq", "rpg developer", "perl", "value engineer",
-    "tools consultant", "advisor", "management professional",
+    "system administrator", "oracle cpq", "flexcube", "mainframe", "rpg developer", "perl",
+    "value engineer", "tools consultant", "advisor", "management professional",
+    "project leader", "business analyst", "workplace technology", "radiology", "statistical programmer",
 ]
 
 NON_TECH_EXCLUDE_KEYWORDS = [
@@ -167,6 +172,15 @@ def evaluate_job_match(job_dict: Dict[str, Any], candidate_resume: Dict[str, Any
     # 1b. AI-TRAINER / GIG SPAM COMPANY EXCLUSION
     company = str(job_dict.get("company") or "").strip()
     comp_low = company.lower()
+    if comp_low and any(ac in comp_low for ac in ALWAYS_BLOCKED_COMPANIES):
+        return {
+            "match_score": 0,
+            "match_status": "COMPANY_EXCLUDED",
+            "experience_match": False,
+            "matched_skills": [],
+            "missing_skills": [],
+            "reasons": [f"Blocked spam company excluded: '{company}'."]
+        }
     if comp_low and any(sc in comp_low for sc in AI_TRAINER_SPAM_COMPANIES):
         combined_text = f" {title} {description} ".lower()
         has_spam_signal = any(sig in combined_text for sig in _TRAINER_SPAM_SIGNALS)

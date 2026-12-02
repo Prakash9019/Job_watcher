@@ -677,3 +677,113 @@ def test_himalayas_multi_country_location_normalization():
     assert output.normalize_location("India, UAE") == "India, UAE"
 
 
+def test_hn_location_parsing_and_geo_filtering():
+    import snipe
+    import filters
+    from config import load_settings
+    from sources import hn_source
+    from datetime import datetime, timezone
+
+    settings = load_settings().with_(freshness_minutes=720 * 60, max_applicants=100, min_match_score=65)
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+
+    # 1. Verify HN location extracts ONLY header pipe segment (<= 60 chars), never comment body
+    long_body = "We are a fast-growing startup building distributed AI agents using Python, FastAPI, React, and PostgreSQL. " * 4
+    data = {
+        "hits": [
+            {
+                "objectID": "9001",
+                "parent_id": 100,
+                "created_at_i": now_ts - 3600,
+                "comment_text": f"USStartup | Software Engineer | Remote (US) | Full-time<p>{long_body}",
+            },
+            {
+                "objectID": "9002",
+                "parent_id": 100,
+                "created_at_i": now_ts - 3600,
+                "comment_text": f"CanCo | Backend Engineer | Remote(Canada) | Full-time<p>{long_body}",
+            },
+            {
+                "objectID": "9003",
+                "parent_id": 100,
+                "created_at_i": now_ts - 3600,
+                "comment_text": f"UKCo | Full Stack Engineer | London, UK | ONSITE<p>{long_body}",
+            },
+            {
+                "objectID": "9004",
+                "parent_id": 100,
+                "created_at_i": now_ts - 3600,
+                "comment_text": f"EmeaCo | Python Developer | AMER or EMEA | Remote<p>{long_body}",
+            },
+            {
+                "objectID": "9005",
+                "parent_id": 100,
+                "created_at_i": now_ts - 3600,
+                "comment_text": f"NoVisaCo | Software Engineer | Remote | Full-time<p>No visa sponsorship available. {long_body}",
+            },
+            {
+                "objectID": "9006",
+                "parent_id": 100,
+                "created_at_i": now_ts - 3600,
+                "comment_text": f"GlobalCo | Full Stack AI Engineer | Remote (Worldwide / India) | Full-time<p>{long_body}",
+            },
+        ]
+    }
+    parsed = hn_source.parse(data, 100)
+    assert len(parsed) == 6
+    for j in parsed:
+        assert len(j["location"]) <= 60, f"HN location exceeded 60 chars: {j['location']}"
+        assert "fast-growing startup" not in j["location"]
+
+    # Non-India restricted HN posts MUST be rejected by Stage 2 location_ok
+    for idx in range(5):
+        assert filters.location_ok(parsed[idx], settings) is False, f"Failed to reject geo-restricted HN post: {parsed[idx]['location']}"
+        passed, reason, _ = snipe.evaluate_job(parsed[idx], settings)
+        assert passed is False
+
+    # Worldwide / India HN post MUST pass
+    assert filters.location_ok(parsed[5], settings) is True
+    passed_ok, reason_ok, _ = snipe.evaluate_job(parsed[5], settings)
+    assert passed_ok is True, f"Worldwide/India HN post should pass: {reason_ok}"
+
+
+def test_additional_spam_and_non_target_titles_rejected():
+    import snipe
+    import watcher
+    from config import load_settings
+    from models import make_job
+    from jobspy.matcher import evaluate_job_match
+
+    settings = load_settings().with_(freshness_minutes=120, max_applicants=100, min_match_score=65)
+
+    blocked_cases = [
+        ("Mercor", "Software Engineer"),
+        ("Invisible Technologies", "Python Developer"),
+        ("Outlier", "AI Engineer"),
+        ("DataAnnotation", "Full Stack Developer"),
+        ("TechCorp", "VMC Programmer"),
+        ("MediaCo", "AI CONTENT CREATOR"),
+        ("ConsultCo", "Project Leader"),
+        ("ResearchLab", "Applied AI Researcher (Phd)"),
+        ("FinTech", "Flexcube Developer"),
+        ("LegacyBank", "Mainframe Developer"),
+        ("HealthCo", "Radiology Software Analyst"),
+        ("BioStats", "Statistical Programmer"),
+        ("CorpIT", "Business Analyst"),
+        ("Enterprise", "Workplace Technology Engineer"),
+    ]
+    for company, title in blocked_cases:
+        job = make_job(
+            "LinkedIn", title, company,
+            f"https://example.com/blocked/{abs(hash((company, title)))}",
+            location="India", posted="10 minutes ago",
+            description="Python, React, AI/ML experience.", applicants=10,
+        )
+        s1_ok, _ = snipe.evaluate_stage_1(job, settings)
+        assert s1_ok is False, f"snipe Stage 1 failed to reject: {company} - {title}"
+        w_ok, _ = watcher.evaluate_job(job, settings)
+        assert w_ok is False, f"watcher failed to reject: {company} - {title}"
+        m_res = evaluate_job_match(job)
+        assert m_res["match_status"] != "MATCH", f"matcher failed to reject: {company} - {title}"
+
+

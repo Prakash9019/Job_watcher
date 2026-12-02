@@ -41,18 +41,21 @@ def parse(data, thread_id) -> list[dict]:
         if str(hit.get("parent_id")) != str(thread_id):
             continue  # only top-level hiring comments, not replies
         raw_text = hit.get("comment_text") or ""
-        text = html.unescape(
-            re.sub(r"<[^>]+>", " ", re.sub(r"<p>", "\\n", raw_text))
-        ).strip()
-        first_line = text.split("\\n", 1)[0].strip()
+        # Convert HTML paragraph / line-break tags to real newlines before stripping tags
+        with_newlines = re.sub(r"</?(?:p|br)\s*/?>", "\n", raw_text, flags=re.I)
+        text = html.unescape(re.sub(r"<[^>]+>", " ", with_newlines)).strip()
+        # Extract strictly the first header line (support both real newlines and literal '\n')
+        first_line = re.split(r"\r?\n|\\n", text, maxsplit=1)[0].strip()
         parts = [part.strip() for part in first_line.split("|") if part.strip()]
         if not parts:
             continue
 
         company = parts[0][:80]
-        role_parts = [part for part in parts[1:] if not re.match(r"https?://|www\\.", part)]
-        title = role_parts[0] if role_parts else first_line[:100]
-        location = " | ".join(parts[1:])
+        role_parts = [part for part in parts[1:] if not re.match(r"^(?:https?://|www\.)", part, re.I)]
+        title = (role_parts[0] if role_parts else first_line)[:100]
+        # Extract ONLY the header pipe-separated location segment(s), max 60 chars (never body text)
+        loc_parts = role_parts[1:] if len(role_parts) > 1 else role_parts
+        location = " | ".join(loc_parts)[:60].strip(" |")
         job = make_job(
             "Hacker News",
             title or first_line[:100],

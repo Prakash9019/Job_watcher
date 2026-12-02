@@ -45,10 +45,11 @@ NON_TECH_TITLES = [
     "human resources", "finance", "legal", "operations manager",
     "ai trainer", "freelance", "evaluator", "reviewer", "red team", "redteaming",
     "language specialist", "dialect", "voice acting", "data collector", "data contributor",
-    "phd", "professor", "it trainer", "moderator", "seo", "editorial", "writer",
+    "phd", "professor", "it trainer", "moderator", "seo", "content creator", "editorial", "writer",
     "gearset", "cae", "vmc", "test automation", "qi engineer", "playwright",
-    "system administrator", "oracle cpq", "rpg developer", "perl", "value engineer",
-    "tools consultant", "advisor", "management professional",
+    "system administrator", "oracle cpq", "flexcube", "mainframe", "rpg developer", "perl",
+    "value engineer", "tools consultant", "advisor", "management professional",
+    "project leader", "business analyst", "workplace technology", "radiology", "statistical programmer",
 ]
 
 AI_TRAINER_SPAM_COMPANIES = [
@@ -245,11 +246,13 @@ def location_ineligible(job: dict, settings) -> bool:
 
 
 _FOREIGN_REGION_KEYWORDS = [
+    "remote us", "us only", "remote (us", "remote(us", "remote(canada)", "remote (canada",
+    "london, uk", "uk only", "onsite", "on-site", "no visa sponsorship", "amer or emea",
     "usa", "u.s.a", "united states", "us", "u.s.", "north america",
     "canada", "uk", "united kingdom", "europe", "eu", "germany",
-    "france", "australia", "brazil", "latam", "emea",
+    "france", "australia", "brazil", "latam", "emea", "amer",
 ]
-_INDIA_OR_GLOBAL_KEYWORDS = ["india", "worldwide", "global", "anywhere", "asia", "apac"]
+_EXPLICIT_INDIA_GLOBAL_KEYWORDS = ["india", "worldwide", "anywhere", "global"]
 
 
 def location_ok(job: dict, settings) -> bool:
@@ -258,10 +261,14 @@ def location_ok(job: dict, settings) -> bool:
     if source_slug(job["source"]) not in settings.location_checked:
         return True  # location already applied by the source's own query
     loc_text = _location_text(job)
-    # Reject foreign country/region remote lockouts (e.g. 'Remote - USA', 'Remote (US)')
-    # unless India / Global / Worldwide / APAC is also explicitly supported.
-    if loc_text and _contains_any(loc_text, _FOREIGN_REGION_KEYWORDS) and not _contains_any(loc_text, _INDIA_OR_GLOBAL_KEYWORDS):
-        return False
+    desc_text = str(job.get("description") or "")
+    has_explicit_global = _contains_any(loc_text, _EXPLICIT_INDIA_GLOBAL_KEYWORDS)
+    # Reject foreign country/region / onsite / no-sponsorship restrictions unless India/Global/Worldwide/Anywhere is explicitly stated
+    if not has_explicit_global:
+        if loc_text and _contains_any(loc_text, _FOREIGN_REGION_KEYWORDS):
+            return False
+        if desc_text and _contains_any(desc_text, ["no visa sponsorship"]):
+            return False
     loc = (job.get("location") or "").strip()
     if not loc:
         tags_text = " ".join(job.get("tags", []))

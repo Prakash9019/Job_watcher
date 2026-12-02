@@ -65,10 +65,11 @@ NON_TECH_TITLES = [
 SPAM_AND_NON_SW_TITLES = [
     "ai trainer", "freelance", "evaluator", "reviewer", "red team", "redteaming",
     "language specialist", "dialect", "voice acting", "data collector", "data contributor",
-    "phd", "professor", "it trainer", "moderator", "seo", "editorial", "writer",
+    "phd", "professor", "it trainer", "moderator", "seo", "content creator", "editorial", "writer",
     "gearset", "cae", "vmc", "test automation", "qi engineer", "playwright",
-    "system administrator", "oracle cpq", "rpg developer", "perl", "value engineer",
-    "tools consultant", "advisor", "management professional",
+    "system administrator", "oracle cpq", "flexcube", "mainframe", "rpg developer", "perl",
+    "value engineer", "tools consultant", "advisor", "management professional",
+    "project leader", "business analyst", "workplace technology", "radiology", "statistical programmer",
 ]
 
 # Title exclusions: internships, senior levels, excluded skills, non-technical & spam roles
@@ -87,7 +88,10 @@ TITLE_EXCLUDE_KEYWORDS = [
     "sales executive", "business development executive", "bde", "accountant", "content writer",
 ] + NON_TECH_TITLES + SPAM_AND_NON_SW_TITLES + EXCLUDE_SKILLS
 
-COMPANY_EXCLUDE_KEYWORDS = ["scoutit", "Crossing Hurdles"]
+COMPANY_EXCLUDE_KEYWORDS = [
+    "scoutit", "Crossing Hurdles",
+    "mercor", "invisible technologies", "outlier", "dataannotation",
+]
 
 # Freelance AI-trainer / gig spam companies (blocked unless explicitly core SWE/ML role)
 AI_TRAINER_SPAM_COMPANIES = [
